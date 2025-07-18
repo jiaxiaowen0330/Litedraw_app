@@ -1,0 +1,14 @@
+请在此目录放置以下图标文件：
+
+📁 icons/
+├── menu.png (24x24px) - 菜单图标
+├── profile.png (24x24px) - 用户头像图标
+├── upload.png (24x24px) - 上传图标
+├── send.png (24x24px) - 发送图标
+├── download.png (24x24px) - 下载图标
+├── share.png (24x24px) - 分享图标
+├── layers.png (24x24px) - 图层图标
+├── text.png (24x24px) - 文字图标
+└── regenerate.png (24x24px) - 重新生成图标
+
+建议使用PNG格式，背景透明，支持@2x和@3x高分辨率版本。

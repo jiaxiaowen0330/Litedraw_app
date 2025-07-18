@@ -1,0 +1,294 @@
+import React, { useEffect, useRef } from 'react';
+import { 
+  View, 
+  Text, 
+  StyleSheet, 
+  SafeAreaView, 
+  StatusBar,
+  Animated,
+  Dimensions
+} from 'react-native';
+import GradientBackground from '../components/GradientBackground';
+
+const { width, height } = Dimensions.get('window');
+
+const LoadingScreen = ({ navigation, route }: any) => {
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const scaleAnim = useRef(new Animated.Value(0.8)).current;
+  const dotAnim1 = useRef(new Animated.Value(0)).current;
+  const dotAnim2 = useRef(new Animated.Value(0)).current;
+  const dotAnim3 = useRef(new Animated.Value(0)).current;
+  const progressAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    // 启动动画序列
+    startAnimations();
+    
+    // 获取路由参数
+    const destination = route?.params?.destination || 'ChatScreen';
+    const duration = route?.params?.duration || 5000;
+    
+    // 根据参数跳转到目标页面
+    const timer = setTimeout(() => {
+      navigation.replace(destination);
+    }, duration);
+
+    return () => clearTimeout(timer);
+  }, [navigation, route]);
+
+  const startAnimations = () => {
+    // 主容器淡入和缩放
+    Animated.parallel([
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 800,
+        useNativeDriver: true,
+      }),
+      Animated.timing(scaleAnim, {
+        toValue: 1,
+        duration: 800,
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+
+    // 点点动画
+    const dotAnimation = () => {
+      Animated.sequence([
+        Animated.timing(dotAnim1, {
+          toValue: 1,
+          duration: 300,
+          useNativeDriver: true,
+        }),
+        Animated.timing(dotAnim2, {
+          toValue: 1,
+          duration: 300,
+          useNativeDriver: true,
+        }),
+        Animated.timing(dotAnim3, {
+          toValue: 1,
+          duration: 300,
+          useNativeDriver: true,
+        }),
+        Animated.parallel([
+          Animated.timing(dotAnim1, {
+            toValue: 0,
+            duration: 300,
+            useNativeDriver: true,
+          }),
+          Animated.timing(dotAnim2, {
+            toValue: 0,
+            duration: 300,
+            useNativeDriver: true,
+          }),
+          Animated.timing(dotAnim3, {
+            toValue: 0,
+            duration: 300,
+            useNativeDriver: true,
+          }),
+        ]),
+      ]).start(() => dotAnimation());
+    };
+
+    setTimeout(dotAnimation, 1000);
+
+    // 进度条动画 - 根据总时长调整
+    const totalDuration = route?.params?.duration || 5000;
+    const progressDuration = totalDuration - 1500; // 留1.5秒给其他动画
+    
+    setTimeout(() => {
+      Animated.timing(progressAnim, {
+        toValue: 1,
+        duration: progressDuration,
+        useNativeDriver: false,
+      }).start();
+    }, 1500);
+  };
+
+
+  const progressWidth = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '100%'],
+  });
+
+  return (
+    <GradientBackground style={styles.container}>
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar barStyle="dark-content" backgroundColor="#F1F0FF" />
+        
+        <Animated.View 
+          style={[
+            styles.loadingContainer,
+            {
+              opacity: fadeAnim,
+              transform: [{ scale: scaleAnim }]
+            }
+          ]}
+        >
+
+          {/* 加载文字 */}
+          <Text style={styles.loadingTitle}>LiteDraw AI</Text>
+          <Text style={styles.loadingSubtitle}>正在生成您的创意内容</Text>
+
+          {/* 动态点点 */}
+          <View style={styles.dotsContainer}>
+            <Animated.View 
+              style={[
+                styles.dot,
+                {
+                  opacity: dotAnim1,
+                  transform: [{ scale: dotAnim1 }]
+                }
+              ]} 
+            />
+            <Animated.View 
+              style={[
+                styles.dot,
+                {
+                  opacity: dotAnim2,
+                  transform: [{ scale: dotAnim2 }]
+                }
+              ]} 
+            />
+            <Animated.View 
+              style={[
+                styles.dot,
+                {
+                  opacity: dotAnim3,
+                  transform: [{ scale: dotAnim3 }]
+                }
+              ]} 
+            />
+          </View>
+
+          {/* 进度条 */}
+          <View style={styles.progressContainer}>
+            <View style={styles.progressBar}>
+              <Animated.View 
+                style={[
+                  styles.progressFill,
+                  {
+                    width: progressWidth
+                  }
+                ]}
+              />
+            </View>
+            <Text style={styles.progressText}>准备中...</Text>
+          </View>
+
+          {/* 底部装饰 */}
+          <View style={styles.decorativeContainer}>
+            <View style={styles.decorativeCircle1} />
+            <View style={styles.decorativeCircle2} />
+            <View style={styles.decorativeCircle3} />
+          </View>
+        </Animated.View>
+      </SafeAreaView>
+    </GradientBackground>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  safeArea: {
+    flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 32,
+  },
+  loadingTitle: {
+    fontSize: 28,
+    fontWeight: 'bold',
+    color: '#1F2937',
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  loadingSubtitle: {
+    fontSize: 16,
+    color: '#6B7280',
+    textAlign: 'center',
+    marginBottom: 40,
+  },
+  dotsContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 40,
+    gap: 12,
+  },
+  dot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#7667FA',
+  },
+  progressContainer: {
+    width: '100%',
+    alignItems: 'center',
+    marginBottom: 60,
+  },
+  progressBar: {
+    width: '80%',
+    height: 4,
+    backgroundColor: '#E5E7EB',
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginBottom: 16,
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#7667FA',
+    borderRadius: 2,
+  },
+  progressText: {
+    fontSize: 14,
+    color: '#6B7280',
+    textAlign: 'center',
+  },
+  decorativeContainer: {
+    position: 'absolute',
+    bottom: 100,
+    left: 0,
+    right: 0,
+    height: 100,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  decorativeCircle1: {
+    position: 'absolute',
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F0ECFF',
+    left: '20%',
+    top: 20,
+    opacity: 0.6,
+  },
+  decorativeCircle2: {
+    position: 'absolute',
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#E0D4FF',
+    right: '25%',
+    top: 10,
+    opacity: 0.4,
+  },
+  decorativeCircle3: {
+    position: 'absolute',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#F8F6FF',
+    right: '15%',
+    bottom: 20,
+    opacity: 0.3,
+  },
+});
+
+export default LoadingScreen;

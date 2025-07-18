@@ -1,0 +1,62 @@
+import React from 'react';
+import { TouchableOpacity, StyleSheet, View } from 'react-native';
+import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
+
+interface GradientButtonProps {
+  onPress: () => void;
+  children: React.ReactNode;
+  style?: any;
+}
+
+const GradientButton: React.FC<GradientButtonProps> = ({ onPress, children, style }) => {
+  return (
+    <TouchableOpacity onPress={onPress} style={[styles.button, style]}>
+      <View style={styles.container}>
+        <Svg height="100%" width="100%" style={styles.svg}>
+          <Defs>
+            <LinearGradient id="gradient" x1="20%" y1="20%" x2="100%" y2="90%">
+              <Stop offset="3.75%" stopColor="#D6B6F6" />
+              <Stop offset="100%" stopColor="#5DA3FF" />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill="url(#gradient)" rx="18" ry="18" />
+        </Svg>
+        <View style={styles.content}>
+          {children}
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+};
+
+const styles = StyleSheet.create({
+  button: {
+    borderRadius: 18,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2.88,
+    elevation: 3,
+    overflow: 'hidden',
+  },
+  container: {
+    height: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  svg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 18,
+  },
+  content: {
+    zIndex: 1,
+    paddingVertical: 8,
+  },
+});
+
+export default GradientButton;
