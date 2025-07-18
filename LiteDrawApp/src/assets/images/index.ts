@@ -46,6 +46,7 @@ const decorations = {
 // 示例图片
 const examples = {
   generatedImage: require('./examples/generated-skincare.png'),
+  previewImage: require('./examples/previewimg.png'),
 };
 
 // 导出所有图片

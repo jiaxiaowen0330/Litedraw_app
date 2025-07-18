@@ -61,9 +61,9 @@ const PreviewScreen = ({ navigation }: any) => {
           <View style={styles.imageWithActions}>
             <View style={styles.generatedImage}>
               <Image 
-                source={images.examples.generatedImage} 
+                source={images.examples.previewImage} 
                 style={styles.mainImage}
-                resizeMode="cover"
+                resizeMode="contain"
               />
             </View>
             
@@ -150,7 +150,7 @@ const styles = StyleSheet.create({
     height: height * 0.5,
     borderRadius: 16,
     overflow: 'hidden',
-    backgroundColor: '#f0f0f0',
+    backgroundColor: 'transparent',
   },
   mainImage: {
     width: '100%',
