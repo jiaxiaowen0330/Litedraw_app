@@ -33,30 +33,19 @@ const icons = {
 
 // 背景图片
 const backgrounds = {
-  homeGradient: require('./backgrounds/home-gradient.png'),
-  editBackground: require('./backgrounds/edit-background.png'),
-  previewBackground: require('./backgrounds/preview-background.png'),
 };
 
 // 产品图片
 const products = {
-  bottle1: require('./products/bottle-1.png'),
-  bottle2: require('./products/bottle-2.png'),
-  bottle3: require('./products/bottle-3.png'),
-  plant1: require('./products/plant-1.png'),
-  plant2: require('./products/plant-2.png'),
 };
 
 // 装饰图片
 const decorations = {
-  logoDecoration: require('./decorations/logo-decoration.png'),
-  elementDecoration: require('./decorations/element-decoration.png'),
 };
 
 // 示例图片
 const examples = {
   generatedImage: require('./examples/generated-skincare.png'),
-  referenceImage: require('./examples/reference-image.png'),
 };
 
 // 导出所有图片
