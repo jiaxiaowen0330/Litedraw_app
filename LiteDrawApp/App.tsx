@@ -19,7 +19,7 @@ function App() {
   return (
     <NavigationContainer>
       <Stack.Navigator 
-        initialRouteName="HomeScreen"
+        initialRouteName="ChatScreen"
         screenOptions={{
           headerShown: false,
         }}
