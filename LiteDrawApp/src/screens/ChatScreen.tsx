@@ -124,7 +124,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
     setInputText('');
 
     try {
-      const serverUrl = 'http://10.162.148.181:5001/generate-text';
+      const serverUrl = 'http://10.162.249.143:5001/generate-json';
       
       // Determine if this is the first user message to generate the form
       const isFirstUserMessage = updatedMessages.filter(m => m.user._id === 1).length === 1;
