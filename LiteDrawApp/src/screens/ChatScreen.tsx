@@ -1,5 +1,5 @@
 import axios from 'axios';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { 
   View, 
   Text, 
@@ -10,14 +10,32 @@ import {
   SafeAreaView, 
   Image, 
   ScrollView,
-  Alert
+  Alert,
+  Switch
 } from 'react-native';
 import GradientBackground from '../components/GradientBackground';
 import GradientButton from '../components/GradientButton';
 import { images } from '../assets/images';
+import { useAppConfig } from '../context/AppConfigContext';
+import {
+  DEMO_FORM_PAYLOAD,
+  DEMO_FOLLOWUP_RESPONSE,
+  DEMO_FINAL_PROMPT,
+  DEMO_INITIAL_USER_PROMPT,
+  DEMO_LAYOUT_CONFIG,
+} from '../demo/demoData';
 
 const ChatScreen = ({ navigation }: any) => {
-  const [inputText, setInputText] = useState('');
+  const { demoMode, setDemoMode } = useAppConfig();
+
+  const createWelcomeMessage = useCallback(() => ({
+    _id: `bot-welcome-${Date.now()}`,
+    text: '你好！有什么创作想法，随时可以告诉我。我可以帮你把模糊的想法变成具体的图片。👋',
+    createdAt: new Date(),
+    user: { _id: 2, name: 'Bot' },
+  }), []);
+
+  const [inputText, setInputText] = useState(demoMode ? DEMO_INITIAL_USER_PROMPT : '');
   
   // Prompts for the LLM
   const FORM_GENERATION_PROMPT = `You are an AI assistant for a text-to-image application. Your task is to understand a user's initial, often vague, request and help them clarify it by generating a multiple-choice form.
@@ -75,16 +93,17 @@ Based on all this information, generate the final, detailed text-to-image prompt
     form?: Array<{ title: string; options: string[] }>;
   }
 
-  const [messages, setMessages] = useState<IMessage[]>([
-    {
-      _id: 0,
-      text: '你好！有什么创作想法，随时可以告诉我。我可以帮你把模糊的想法变成具体的图片。👋',
-      createdAt: new Date(),
-      user: { _id: 2, name: 'Bot' },
-    }
-  ]);
-  
+  const [messages, setMessages] = useState<IMessage[]>([createWelcomeMessage()]);
   const [selectedOptions, setSelectedOptions] = useState<Record<string, string[]>>({});
+  const resetConversation = useCallback(
+    (nextDemoMode: boolean) => {
+      setMessages([createWelcomeMessage()]);
+      setSelectedOptions({});
+      setInputText(nextDemoMode ? DEMO_INITIAL_USER_PROMPT : '');
+    },
+    [createWelcomeMessage],
+  );
+
 
   const scrollViewRef = useRef<ScrollView>(null);
 
@@ -107,6 +126,37 @@ Based on all this information, generate the final, detailed text-to-image prompt
     });
   };
 
+  const handleModeToggle = (value: boolean) => {
+    setDemoMode(value);
+    resetConversation(value);
+  };
+
+  const handleDemoSend = (
+    updatedMessages: IMessage[],
+    isFirstUserMessage: boolean,
+  ) => {
+    if (isFirstUserMessage) {
+      const newBotMessage: IMessage = {
+        _id: Math.random(),
+        text: DEMO_FORM_PAYLOAD.text_response,
+        createdAt: new Date(),
+        user: { _id: 2, name: 'Bot' },
+        form: DEMO_FORM_PAYLOAD.form,
+      };
+      setSelectedOptions({});
+      setMessages([...updatedMessages, newBotMessage]);
+      return;
+    }
+
+    const followUpBotMessage: IMessage = {
+      _id: Math.random(),
+      text: DEMO_FOLLOWUP_RESPONSE.text_response,
+      createdAt: new Date(),
+      user: { _id: 2, name: 'Bot' },
+    };
+    setMessages([...updatedMessages, followUpBotMessage]);
+  };
+
   const handleSend = async () => {
     if (inputText.trim().length === 0) {
       return;
@@ -114,7 +164,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
 
     const newUserMessage: IMessage = {
       _id: Math.random(),
-      text: inputText,
+      text: inputText.trim(),
       createdAt: new Date(),
       user: { _id: 1 }, // User
     };
@@ -123,11 +173,15 @@ Based on all this information, generate the final, detailed text-to-image prompt
     setMessages(updatedMessages);
     setInputText('');
 
+    const isFirstUserMessage = updatedMessages.filter(m => m.user._id === 1).length === 1;
+
+    if (demoMode) {
+      handleDemoSend(updatedMessages, isFirstUserMessage);
+      return;
+    }
+
     try {
       const serverUrl = 'http://10.162.249.143:5001/generate-json';
-      
-      // Determine if this is the first user message to generate the form
-      const isFirstUserMessage = updatedMessages.filter(m => m.user._id === 1).length === 1;
       
       const prompt = isFirstUserMessage 
         ? FORM_GENERATION_PROMPT.replace('{USER_PROMPT}', inputText)
@@ -143,7 +197,10 @@ Based on all this information, generate the final, detailed text-to-image prompt
         if (isFirstUserMessage) {
           try {
             // Assuming the entire response.data is the JSON string
-            const parsedData = JSON.parse(response.data.text_response);
+            const parsedData =
+              typeof response.data.text_response === 'string'
+                ? JSON.parse(response.data.text_response)
+                : response.data;
             botResponseText = parsedData.text_response;
             form = parsedData.form;
           } catch (e) {
@@ -188,12 +245,31 @@ Based on all this information, generate the final, detailed text-to-image prompt
 
     // 3. Call the LLM to get the final prompt
     try {
+      if (demoMode) {
+        Alert.alert('Demo 模式提示词', DEMO_FINAL_PROMPT);
+        navigation.navigate('EditScreen', {
+          layoutConfig: DEMO_LAYOUT_CONFIG,
+          generatedPrompt: DEMO_FINAL_PROMPT,
+          chatHistory,
+          selectedOptions,
+          mode: 'demo',
+        });
+        return;
+      }
+
       const serverUrl = 'http://10.162.148.181:5001/generate-text';
       const response = await axios.post(serverUrl, { prompt });
 
       if (response.data && response.data.text_response) {
         // 4. Display the result in an alert
         Alert.alert("Generated Image Prompt", response.data.text_response);
+        navigation.navigate('EditScreen', {
+          layoutConfig: response.data.layout_config,
+          generatedPrompt: response.data.text_response,
+          chatHistory,
+          selectedOptions,
+          mode: 'live',
+        });
       } else {
         Alert.alert("Error", "Failed to generate the final prompt.");
       }
@@ -213,7 +289,15 @@ Based on all this information, generate the final, detailed text-to-image prompt
         <View style={styles.navigationBar}>
           <Image source={images.icons.menu} style={styles.menuIcon} />
           <Text style={styles.navTitle}>新对话</Text>
-          <Image source={images.icons.profile} style={styles.profileIcon} />
+          <View style={styles.modeToggleContainer}>
+            <Text style={styles.modeToggleLabel}>{demoMode ? '演示模式' : '在线模式'}</Text>
+            <Switch
+              value={demoMode}
+              onValueChange={handleModeToggle}
+              trackColor={{ false: '#D1D1D6', true: '#D9D5FF' }}
+              thumbColor={demoMode ? '#7667FA' : '#f4f3f4'}
+            />
+          </View>
         </View>
 
         <ScrollView 
@@ -330,6 +414,15 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '500',
     color: '#000',
+  },
+  modeToggleContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  modeToggleLabel: {
+    fontSize: 12,
+    color: '#505050',
+    marginRight: 8,
   },
   profileIcon: {
     width: 24,
