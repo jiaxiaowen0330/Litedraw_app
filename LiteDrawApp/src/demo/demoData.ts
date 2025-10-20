@@ -41,6 +41,47 @@ export const DEMO_LAYOUT_CONFIG: DynamicLayoutConfig = {
   },
   sections: [
     {
+      id: 'product-showcase',
+      title: '商品与元素',
+      components: [
+        {
+          type: 'toggle-list',
+          id: 'feature-elements',
+          title: '优先展示元素',
+          options: [
+            { id: 'stationary-kit', label: '学习文具礼盒', defaultActive: true },
+            { id: 'calligraphy', label: '毛笔书法元素', defaultActive: true },
+            { id: 'student-figures', label: '学生角色剪影', defaultActive: true },
+            { id: 'campus-icons', label: '校园建筑剪影' },
+            { id: 'qr-code', label: '二维码扫码区' },
+          ],
+        },
+        {
+          type: 'text-area',
+          id: 'selling-points',
+          title: '卖点文案',
+          placeholder: '例如：开学特惠 / 国风手账 / 限量定制。',
+          autoGrow: true,
+        },
+        {
+          type: 'media-uploader',
+          id: 'reference-assets',
+          title: '构成元素',
+          description: '根据默认标注上传或替换关键元素素材。',
+          allowMultiple: true,
+          uploadToggleLabel: '用户上传',
+          placeholderLabel: '待上传',
+          addButtonLabel: '新增元素',
+          slots: [
+            { id: 'primary-product', label: '主体产品', defaultEnabled: true },
+            { id: 'secondary-product', label: '辅助产品', defaultEnabled: true, removable: true },
+            { id: 'background-scene', label: '背景氛围', defaultEnabled: true },
+            { id: 'decor-detail', label: '装饰元素', defaultEnabled: true, removable: true },
+          ],
+        },
+      ],
+    },
+    {
       id: 'brand-positioning',
       title: '品牌定位',
       description: '根据你的描述，以下要素将帮助我们明确这张海报的调性。',
@@ -170,38 +211,6 @@ export const DEMO_LAYOUT_CONFIG: DynamicLayoutConfig = {
             { id: 'dynamic-diagonal', label: '对角线动势' },
             { id: 'white-space', label: '留白强调' },
           ],
-        },
-      ],
-    },
-    {
-      id: 'product-showcase',
-      title: '商品与元素',
-      components: [
-        {
-          type: 'toggle-list',
-          id: 'feature-elements',
-          title: '优先展示元素',
-          options: [
-            { id: 'stationary-kit', label: '学习文具礼盒', defaultActive: true },
-            { id: 'calligraphy', label: '毛笔书法元素', defaultActive: true },
-            { id: 'student-figures', label: '学生角色剪影', defaultActive: true },
-            { id: 'campus-icons', label: '校园建筑剪影' },
-            { id: 'qr-code', label: '二维码扫码区' },
-          ],
-        },
-        {
-          type: 'text-area',
-          id: 'selling-points',
-          title: '卖点文案',
-          placeholder: '例如：开学特惠 / 国风手账 / 限量定制。',
-          autoGrow: true,
-        },
-        {
-          type: 'media-uploader',
-          id: 'reference-assets',
-          title: '参考素材',
-          description: '可上传品牌Logo或需要融合的灵感图。',
-          allowMultiple: true,
         },
       ],
     },

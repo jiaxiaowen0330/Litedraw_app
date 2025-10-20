@@ -246,7 +246,15 @@ const initializeState = (config: DynamicLayoutConfig): Record<string, any> => {
           break;
         }
         case 'media-uploader': {
-          initialState[component.id] = [];
+          const slots =
+            component.slots?.map(slot => ({
+              id: slot.id,
+              label: slot.label,
+              enabled: slot.defaultEnabled ?? true,
+              uri: slot.defaultUri ?? null,
+              custom: false,
+            })) ?? [];
+          initialState[component.id] = slots;
           break;
         }
         default:

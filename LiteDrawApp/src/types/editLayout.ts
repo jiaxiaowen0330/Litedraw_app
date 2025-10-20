@@ -1,3 +1,5 @@
+import { ImageSourcePropType } from 'react-native';
+
 export interface DynamicLayoutConfig {
   meta?: {
     summary?: string;
@@ -101,8 +103,30 @@ export interface TextAreaConfig extends BaseComponentConfig {
   autoGrow?: boolean;
 }
 
+export interface MediaUploaderSlotConfig {
+  id: string;
+  label: string;
+  description?: string;
+  placeholderImage?: ImageSourcePropType;
+  defaultEnabled?: boolean;
+  defaultUri?: string;
+  removable?: boolean;
+}
+
+export interface MediaUploaderSlotState {
+  id: string;
+  label: string;
+  enabled: boolean;
+  uri?: string | null;
+  custom?: boolean;
+}
+
 export interface MediaUploaderConfig extends BaseComponentConfig {
   type: 'media-uploader';
   description?: string;
   allowMultiple?: boolean;
+  slots: MediaUploaderSlotConfig[];
+  uploadToggleLabel?: string;
+  placeholderLabel?: string;
+  addButtonLabel?: string;
 }
