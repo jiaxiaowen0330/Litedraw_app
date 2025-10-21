@@ -132,49 +132,59 @@ FALLBACK_LAYOUT_CONFIG = {
 }
 
 COMPONENT_LIBRARY_PROMPT = dedent("""
-可用的组件类型（type 字段）及字段要求如下：
-- info: 需要提供 id, type="info", title（可选）, body（主要内容）, icon（可选）。
-- chip-group: 需要 id, title, options（数组，包含 id 和 label，可选 description）, multiple（布尔值，可选，默认 false）, defaultValue（可选数组，仅使用 options 中的 id）。
-- color-palette: 需要 id, title, options（数组，包含 id, label, colors[hex], 可选 description）, defaultOptionId（可选，取 options 中的 id）。
-- slider-group: 需要 id, title, sliders（数组，包含 id, label, min, max, 可选 step 与 defaultValue）。
-- ratio-selector: 需要 id, title, options（数组，包含 id, label, width, height）, defaultOptionId（可选）。
-- toggle-list: 需要 id, title, options（数组，包含 id, label, 可选 description 与 defaultActive 布尔值）。
-- text-area: 需要 id, title, 可选 placeholder、defaultValue、maxLength、autoGrow。
-- media-uploader: 需要 id, title, description（可选）, allowMultiple（可选布尔值）, slots（数组，包含 id, label, 可选 description、defaultEnabled、defaultUri、removable）, 可选 uploadToggleLabel / placeholderLabel / addButtonLabel。
+Available component types (type field), required properties, and typical usage:
+- info: Provide id, type="info", optional title, body (main text), optional icon. Use for informational blocks, summaries, or contextual notices.
+- media-uploader: Provide id, title, optional description, optional allowMultiple, slots (array with id, label, optional description/defaultEnabled/defaultUri/removable), and optional uploadToggleLabel/placeholderLabel/addButtonLabel. Manages reference assets or placeholder media with clear slot definitions.
+- chip-group: Provide id, title, options (id, label, optional description), optional multiple (default false), optional defaultValue (option ids). Ideal for discrete single/multi-select categories like audience, goals, or style tags.
+- color-palette: Provide id, title, options (id, label, colors[hex], optional description), optional defaultOptionId. Presents curated color schemes for quick selection.
+- slider-group: Provide id, title, sliders (id, label, min, max, optional step/defaultValue). Suited for continuous numeric controls such as style weights or intensity sliders.
+- ratio-selector: Provide id, title, options (id, label, width, height), optional defaultOptionId. Use for choosing from fixed aspect ratios or composition presets.
+- toggle-list: Provide id, title, options (id, label, optional description, optional defaultActive). Enables toggling independent elements or optional features.
+- text-area: Provide id, title, optional placeholder/defaultValue/maxLength/autoGrow. Supports free-form copy like taglines, notes, or prompt refinements.
 
-所有 id 请使用 kebab-case，仅包含小写字母、数字和连字符。
-标题及描述可以根据上下文使用中文，选项 label 同样建议使用中文。
+All ids must be kebab-case, using lowercase letters, numbers, and hyphens only.
+Titles, descriptions, and option labels should remain in Chinese to match the product voice.
 """)
 
 LAYOUT_INSTRUCTION_PROMPT = dedent("""
-你是 LiteDraw 应用的界面策略助手，需要根据对话上下文设计一个用于二次编辑的动态界面。
+You are the LiteDraw interface strategy planner. Design a dynamic editing configuration based on the conversation context.
 
-上下文信息：
+Context:
 ---
-对话记录：
+Chat transcript:
 {chat_history}
 ---
-已收集的表单选项（JSON）：
+Collected form selections (JSON):
 {selected_options}
 ---
 
-任务：
-1. 先总结用户想要生成的图像内容，并写出一段英文的最终提示词（用于 text-to-image 模型）。这段提示词需要自然、连贯，涵盖主题、风格、氛围、光线、构图等关键信息。
-2. 基于该提示词，设计一个动态编辑界面的配置（DynamicLayoutConfig），帮助用户在下一步细化或调整参数。请合理组织 3-5 个 section，每个 section 至少包含 1 个组件，优先选择与本次生成需求最相关的组件。
+Tasks:
+1. Summarize the user’s creative intent and produce a fluent English final prompt for a text-to-image model, covering subject, style, mood, lighting, composition, and other key cues.
+2. Build a DynamicLayoutConfig that helps the user refine or adjust their idea. Organize 3–5 sections with at least one component each, focusing on the most relevant controls.
 
-输出要求：
-- 返回一个 JSON 对象，键为 text_response 和 layout_config。
-- text_response: 你的英文提示词。
-- layout_config: 按照 DynamicLayoutConfig 结构组织。meta 字段必须包含 summary（中文摘要）、sourcePrompt（等于 text_response）、可选 promptSeed（简短英文标签）。
-- sections 数组中每个对象需要包含 id、title、可选 description、components。
-- components 内只能使用上文列表中的组件类型，并确保字段齐全、默认值合理。
+Output requirements:
+- Return a JSON object containing text_response and layout_config.
+- text_response: your English prompt for image generation.
+- layout_config: follow the DynamicLayoutConfig schema. meta must include summary (write it in Chinese), sourcePrompt (exactly text_response), and optional promptSeed (short English tag).
+- Each section requires id, title, optional description, and a components array.
+- Components must come from the curated library above with complete fields and sensible defaults.
 
 {component_library}
 
-示例结构（仅供参考，请结合当前需求自定义内容）：
+Example reasoning 1 (analyze before outputting JSON):
+- User goal: “Space-themed coffee shop poster” highlighting neon lighting and dessert displays.
+- Reasoning: Focus on hero products, lighting mood, palette, and copy. Use media-uploader for assets, toggle-list for highlights, chip-group for audience/goal, and color-palette for neon scheme.
+- Section plan: “Content Highlights,” “Visual Mood,” and “Copywriting,” populated with toggle-list, color-palette, text-area, etc.
+
+Example reasoning 2 (adapt the logic as needed):
+- User goal: Illustrate a “kids’ science lab classroom” with equipment, bright colors, and safety reminders.
+- Reasoning: Manage lab assets, choose classroom style, craft safety copy. Use media-uploader for assets, chip-group for scene details, slider-group to balance playful vs. serious tone.
+- Section plan: “Asset Management,” “Scene Setup,” and “Atmosphere Tuning,” pairing media-uploader, chip-group, slider-group respectively.
+
+Reference layout structure (adapt to the current request):
 {example_layout}
 
-请严格遵守 JSON 输出格式，不要添加额外说明。
+Respond with JSON only; do not add extra commentary or Markdown.
 """).strip()
 
 
@@ -185,19 +195,20 @@ def extend_prompt_with_layout_instructions(base_prompt: str, selected_options: d
     example_layout_json = json.dumps(FALLBACK_LAYOUT_CONFIG, ensure_ascii=False, indent=2)
 
     extra_instructions = dedent(f"""
-额外输出要求：
-1. 以 JSON 对象形式回复，键为 "text_response" 和 "layout_config"。
-   - "text_response": 你原本会输出的英文提示词，保持自然连贯且覆盖关键信息。
-   - "layout_config": 依据 DynamicLayoutConfig 结构生成的配置，需包含 meta 与 sections。
-2. meta 中需要包含 summary（中文）、sourcePrompt（等于 text_response）、可选 promptSeed（英文短语）。
-3. sections 中只允许使用以下组件类型，并满足字段要求：
+Additional output requirements:
+1. Respond with a JSON object containing "text_response" and "layout_config".
+   - "text_response": the natural, detailed English prompt you would produce.
+   - "layout_config": follow the DynamicLayoutConfig structure with meta and sections.
+2. meta must include summary (keep it in Chinese), sourcePrompt (equal to text_response), and optional promptSeed (short English phrase).
+3. Sections may only use the component types listed below and must satisfy their field requirements.
 {COMPONENT_LIBRARY_PROMPT}
-4. 根据当前需求自定义 3-5 个 section，合理设置默认值，保证 options 的 id 与 defaultValue 一致。
-5. 仅输出 JSON，不要添加额外说明或 Markdown。
+4. Whenever reference assets could help, include at least one media-uploader section with clearly labeled slots (when uncertain, default to providing one).
+5. Create 3–5 sections tailored to the scenario, ensuring default values align with option ids.
+6. Output raw JSON only—no supplementary commentary or Markdown.
 
-供参考的表单选择项（JSON）：{options_json}
+Form selections for reference (JSON): {options_json}
 
-示例 layout_config 结构（请结合实际需求重新生成内容）：
+Example layout_config structure (use as structural inspiration only):
 {example_layout_json}
 """).strip()
 
@@ -207,12 +218,12 @@ def extend_prompt_with_layout_instructions(base_prompt: str, selected_options: d
 
 
 def build_layout_prompt(chat_history: str, selected_options: dict, final_prompt_hint: str = "") -> str:
-    history = chat_history.strip() if chat_history else "无"
+    history = chat_history.strip() if chat_history else "N/A"
     options = selected_options if isinstance(selected_options, dict) else {}
-    options_json = json.dumps(options, ensure_ascii=False, indent=2) if options else "无"
+    options_json = json.dumps(options, ensure_ascii=False, indent=2) if options else "N/A"
     example_layout_json = json.dumps(FALLBACK_LAYOUT_CONFIG, ensure_ascii=False, indent=2)
     hint = final_prompt_hint.strip() if isinstance(final_prompt_hint, str) else ""
-    hint_text = hint or "无"
+    hint_text = hint or "N/A"
 
     prompt = LAYOUT_INSTRUCTION_PROMPT.format(
         chat_history=history,
@@ -221,7 +232,7 @@ def build_layout_prompt(chat_history: str, selected_options: dict, final_prompt_
         example_layout=example_layout_json,
     )
     if hint:
-        prompt += f"\n\n额外提示：\n- 如果已经生成了初步英文提示词，可参考：{hint_text}\n请基于该提示词优化最终输出。"
+        prompt += f"\n\nAdditional note:\n- If a preliminary English prompt already exists, you may reference it: {hint_text}\nUse it as guidance while refining the final output."
     return prompt
 
 

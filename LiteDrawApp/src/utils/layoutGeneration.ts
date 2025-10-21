@@ -114,59 +114,59 @@ export const FALLBACK_LAYOUT_CONFIG: DynamicLayoutConfig = {
 };
 
 const COMPONENT_LIBRARY_PROMPT = `
-可用的组件类型（type 字段）及字段要求如下（同时说明典型用途与触发场景，便于精准选型）：
-- info: 需要提供 id, type="info", title（可选）, body（主要内容）, icon（可选）。用于单向信息提示或总结描述，当需要在界面顶部给出背景、重点提醒或最终配置说明时使用。
-- chip-group: 需要 id, title, options（数组，包含 id 和 label，可选 description）, multiple（布尔值，可选，默认 false）, defaultValue（可选数组，仅使用 options 中的 id）。适合离散选项的单选/多选标签，如目标群体、风格倾向、功能重点等分类维度。
-- color-palette: 需要 id, title, options（数组，包含 id, label, colors[hex], 可选 description）, defaultOptionId（可选，取 options 中的 id）。用于展示预设色板或主题配色，当需要引导用户快速选择组合色彩方案时使用。
-- slider-group: 需要 id, title, sliders（数组，包含 id, label, min, max, 可选 step 与 defaultValue）。适合连续数值调节（0-10、百分比、权重等），常用于风格权重、对比度、强度等可量化的参数。
-- ratio-selector: 需要 id, title, options（数组，包含 id, label, width, height）, defaultOptionId（可选）。用于画幅比例或构图模式选择，特别适合一组少量固定比例的卡片式选择。
-- toggle-list: 需要 id, title, options（数组，包含 id, label, 可选 description 与 defaultActive 布尔值）。适合多项可开关的要素，如需要启用/关闭的图层、修饰元素或功能块。
-- text-area: 需要 id, title, 可选 placeholder、defaultValue、maxLength、autoGrow。用于自由文本输入，如文案草稿、创意备注、细节补充等。
-- media-uploader: 需要 id, title, description（可选）, allowMultiple（可选布尔值）, slots（数组，包含 id, label, 可选 description、defaultEnabled、defaultUri、removable）, 可选 uploadToggleLabel / placeholderLabel / addButtonLabel。适合管理参考素材或占位图，明确各素材位的标签、默认启用状态与是否可增删。
+Available component types (type field), required properties, and typical use cases:
+- info: Provide id, type="info", optional title, body (main message), optional icon. Best for one-way informational notices, summaries, or contextual guidance that appears at the top of a section.
+- media-uploader: Provide id, title, optional description, optional allowMultiple, slots (array with id, label, optional description/defaultEnabled/defaultUri/removable), and optional uploadToggleLabel/placeholderLabel/addButtonLabel. Use to manage reference assets or placeholder media with clearly labeled slots and default states.
+- chip-group: Provide id, title, options (array with id, label, optional description), optional multiple (default false), optional defaultValue (use option ids). Ideal for discrete single/multi-select tags such as audience segments, goals, or stylistic categories.
+- color-palette: Provide id, title, options (id, label, colors[hex], optional description), optional defaultOptionId. Use when presenting curated color schemes so users can quickly choose a palette.
+- slider-group: Provide id, title, sliders (each with id, label, min, max, optional step/defaultValue). Suited for continuous numeric controls like style balance, intensity, or weighting between two concepts.
+- ratio-selector: Provide id, title, options (id, label, width, height), optional defaultOptionId. Use for selecting from a fixed set of aspect ratios or composition presets.
+- toggle-list: Provide id, title, options (id, label, optional description, optional defaultActive). Use when multiple toggles can be enabled/disabled independently, such as optional elements or feature flags.
+- text-area: Provide id, title, optional placeholder/defaultValue/maxLength/autoGrow. Use for free-form copy such as taglines, detailed notes, or prompts.
 
-所有 id 请使用 kebab-case，仅包含小写字母、数字和连字符。
-标题及描述可以根据上下文使用中文，选项 label 同样建议使用中文。
+All ids must use kebab-case with lowercase letters, numbers, and hyphens only.
+Titles, descriptions, and option labels can remain in Chinese to match the product tone.
 `.trim();
 
 const LAYOUT_INSTRUCTION_PROMPT = `
-你是 LiteDraw 应用的界面策略助手，需要根据对话上下文设计一个用于二次编辑的动态界面。
+You are the interface strategy planner for the LiteDraw app. Design a dynamic editing surface based on the conversation.
 
-上下文信息：
+Context:
 ---
-对话记录：
+Chat transcript:
 {chat_history}
 ---
-已收集的表单选项（JSON）：
+Collected form selections (JSON):
 {selected_options}
 ---
 
-任务：
-1. 先总结用户想要生成的图像内容，并写出一段英文的最终提示词（用于 text-to-image 模型）。这段提示词需要自然、连贯，涵盖主题、风格、氛围、光线、构图等关键信息。
-2. 基于该提示词，设计一个动态编辑界面的配置（DynamicLayoutConfig），帮助用户在下一步细化或调整参数。请合理组织 3-5 个 section，每个 section 至少包含 1 个组件，优先选择与本次生成需求最相关的组件。
+Tasks:
+1. Summarize the user’s creative goal and produce a fluent English final prompt for a text-to-image model. Cover subject, style, mood, lighting, composition, and other critical cues.
+2. Build a DynamicLayoutConfig that helps the user refine or adjust their idea. Organize 3–5 sections, each containing at least one component that best serves the current scenario.
 
-输出要求：
-- 返回一个 JSON 对象，键为 text_response 和 layout_config。
-- text_response: 你的英文提示词。
-- layout_config: 按照 DynamicLayoutConfig 结构组织。meta 字段必须包含 summary（中文摘要）、sourcePrompt（等于 text_response）、可选 promptSeed（简短英文标签）。
-- sections 数组中每个对象需要包含 id、title、可选 description、components。
-- components 内只能使用上文列表中的组件类型，并确保字段齐全、默认值合理。
+Output requirements:
+- Return a JSON object with keys text_response and layout_config.
+- text_response: the English image-generation prompt you produce.
+- layout_config: follow the DynamicLayoutConfig schema. meta must include summary (write in Chinese), sourcePrompt (equal to text_response), and optional promptSeed (short English tag).
+- Every section needs id, title, optional description, and a components array.
+- Components must be chosen from the library below with complete fields and sensible defaults.
 
 {component_library}
 
-示例推理过程 1（请先分析再输出结果）：
-- 用户目标：希望打造“太空主题咖啡店宣传海报”，强调霓虹光感与甜品陈列。
-- 推理：核心要素包括主产品、灯光氛围、色彩与文案；可使用 media-uploader 上传咖啡店产品元素；可通过 toggle-list 管理特色元素，通过 chip-group 选择主打客群和宣传目标，通过 color-palette 固定霓虹配色方案。
-- 结果摘要：在「内容要素」「视觉基调」「文字创意」三个 section 中分别安排 toggle-list、color-palette、text-area 等组件，帮助用户快速调整重点。
+Example reasoning 1 (analyze before outputting JSON):
+- User goal: “Space-themed coffee shop poster” highlighting neon lighting and dessert displays.
+- Reasoning: Focus on hero products, lighting mood, palette, and copy. Use media-uploader for key assets, toggle-list for highlights, chip-group for audience/goal, color-palette for neon scheme.
+- Section plan: “Content Highlights,” “Visual Mood,” and “Copywriting,” populated with toggle-list, color-palette, text-area, etc.
 
-示例推理过程 2（请结合上下文灵活调整）：
-- 用户目标：制作“小朋友科学实验课堂”插画，要求有实验工具、明亮色彩和安全提示。
-- 推理：需要控制实验设备素材、选择教室风格、补充安全文案；可使用 media-uploader 上传示例元素，chip-group 控制课堂场景细节，slider-group 调节活泼与理性比例。
-- 结果摘要：分为「素材管理」「场景布置」「氛围调节」三个 section，分别放置 media-uploader、chip-group、slider-group 组件。
+Example reasoning 2 (adapt the logic as needed):
+- User goal: Illustrate a “kids’ science lab classroom” with equipment, bright colors, and safety reminders.
+- Reasoning: Need to manage lab assets, pick classroom style, craft safety copy. Use media-uploader for assets, chip-group for scene details, slider-group to balance playful vs. serious tone.
+- Section plan: “Asset Management,” “Scene Setup,” “Atmosphere Tuning,” pairing media-uploader, chip-group, slider-group respectively.
 
-示例结构（仅供参考，请结合当前需求自定义内容）：
+Reference layout structure (customize to match the live request):
 {example_layout}
 
-请严格遵守 JSON 输出格式，不要添加额外说明。
+Respond with JSON only; do not add extra commentary or Markdown.
 `.trim();
 
 const stringifyOptions = (options: Record<string, string[]>) =>
@@ -184,19 +184,20 @@ export const extendPromptWithLayoutInstructions = (
   const trimmedPrompt = typeof basePrompt === 'string' ? basePrompt.trim() : '';
   const optionsJson = stringifyOptions(selectedOptions);
   const extraInstructions = `
-额外输出要求：
-1. 以 JSON 对象形式回复，键为 "text_response" 和 "layout_config"。
-   - "text_response": 你原本会输出的英文提示词，保持自然连贯且覆盖关键信息。
-   - "layout_config": 依据 DynamicLayoutConfig 结构生成的配置，需包含 meta 与 sections。
-2. meta 中需要包含 summary（中文）、sourcePrompt（等于 text_response）、可选 promptSeed（英文短语）。
-3. sections 中只允许使用以下组件类型，并满足字段要求：
+Additional output requirements:
+1. Respond with a JSON object containing "text_response" and "layout_config".
+   - "text_response": the natural, detailed English prompt you would normally output.
+   - "layout_config": follow the DynamicLayoutConfig structure with meta and sections.
+2. meta must include summary (keep it in Chinese), sourcePrompt (exactly text_response), and an optional promptSeed (short English phrase).
+3. Sections may only use components from the library below and must satisfy field requirements.
 ${COMPONENT_LIBRARY_PROMPT}
-4. 根据当前需求自定义 3-5 个 section，合理设置默认值，保证 options 的 id 与 defaultValue 一致。
-5. 仅输出 JSON，不要添加额外说明或 Markdown。
+4. Whenever the scenario benefits from reference assets, include at least one media-uploader section with clearly labeled slots (when unsure, prefer to provide it).
+5. Create 3–5 sections tailored to the current request, ensuring default values align with option ids.
+6. Output raw JSON only—no additional commentary or Markdown.
 
-供参考的表单选择项（JSON）：${optionsJson}
+Form selections to reference (JSON): ${optionsJson}
 
-示例 layout_config 结构（请结合实际需求重新生成内容）：
+Example layout_config structure (use only as a structural reference):
 ${JSON.stringify(FALLBACK_LAYOUT_CONFIG, null, 2)}
 `.trim();
 
@@ -208,10 +209,10 @@ export const buildLayoutPrompt = (
   selectedOptions: Record<string, string[]>,
   finalPromptHint = '',
 ): string => {
-  const historyText = chatHistory && chatHistory.trim() ? chatHistory.trim() : '无';
+  const historyText = chatHistory && chatHistory.trim() ? chatHistory.trim() : 'N/A';
   const optionsJson = selectedOptions && Object.keys(selectedOptions).length > 0
     ? JSON.stringify(selectedOptions, null, 2)
-    : '无';
+    : 'N/A';
   const prompt = LAYOUT_INSTRUCTION_PROMPT
     .replace('{chat_history}', historyText)
     .replace('{selected_options}', optionsJson)
@@ -219,7 +220,7 @@ export const buildLayoutPrompt = (
     .replace('{example_layout}', JSON.stringify(FALLBACK_LAYOUT_CONFIG, null, 2));
 
   if (finalPromptHint && finalPromptHint.trim().length > 0) {
-    return `${prompt}\n\n额外提示：\n- 如果已经生成了初步英文提示词，可参考：${finalPromptHint.trim()}\n请基于该提示词优化最终输出。`;
+    return `${prompt}\n\nAdditional note:\n- If a preliminary English prompt already exists, you may reference it: ${finalPromptHint.trim()}\nUse it as guidance while refining the final output.`;
   }
   return prompt;
 };
