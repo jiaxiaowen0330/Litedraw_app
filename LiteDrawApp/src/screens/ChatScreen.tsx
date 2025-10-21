@@ -24,6 +24,148 @@ import {
   DEMO_INITIAL_USER_PROMPT,
   DEMO_LAYOUT_CONFIG,
 } from '../demo/demoData';
+import { DynamicLayoutConfig } from '../types/editLayout';
+import {
+  extendPromptWithLayoutInstructions,
+  buildLayoutPrompt,
+  normalizeLayoutResponse,
+  createFallbackLayoutResult,
+} from '../utils/layoutGeneration';
+
+const LIVE_SERVER_BASE_URL = 'http://10.162.249.143:5001';
+
+interface LayoutGenerationResult {
+  textResponse: string;
+  layoutConfig: DynamicLayoutConfig;
+  usedFallback: boolean;
+  infoMessage?: string;
+}
+
+const buildJsonEndpointPrompt = (
+  promptTemplate: string,
+  chatHistory: string,
+  selectedOptions: Record<string, string[]>,
+) => {
+  if (promptTemplate && promptTemplate.trim().length > 0) {
+    return extendPromptWithLayoutInstructions(promptTemplate, selectedOptions);
+  }
+  return buildLayoutPrompt(chatHistory, selectedOptions);
+};
+
+const requestLayoutViaJsonEndpoint = async (
+  promptTemplate: string,
+  chatHistory: string,
+  selectedOptions: Record<string, string[]>,
+  infoMessage?: string,
+): Promise<LayoutGenerationResult> => {
+  const layoutPrompt = buildJsonEndpointPrompt(promptTemplate, chatHistory, selectedOptions);
+  const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-json`, {
+    prompt: layoutPrompt,
+  });
+
+  const rawPayload = response.data?.text_response;
+  if (typeof rawPayload !== 'string') {
+    throw new Error('后端 /generate-json 返回数据格式不正确。');
+  }
+
+  let parsedPayload: any;
+  try {
+    parsedPayload = JSON.parse(rawPayload);
+  } catch (parseError) {
+    console.error('解析 /generate-json 返回内容失败:', parseError);
+    throw new Error('解析 /generate-json 结果失败。');
+  }
+
+  const normalized = normalizeLayoutResponse(parsedPayload);
+  if (!normalized) {
+    throw new Error('模型返回的布局数据不完整。');
+  }
+
+  return {
+    textResponse: normalized.textResponse,
+    layoutConfig: normalized.layoutConfig,
+    usedFallback: true,
+    infoMessage:
+      infoMessage ??
+      '后端缺少 /generate-layout 接口，已通过 /generate-json 生成界面配置。',
+  };
+};
+
+const requestLayoutFromPrimaryEndpoint = async (
+  promptTemplate: string,
+  chatHistory: string,
+  selectedOptions: Record<string, string[]>,
+): Promise<LayoutGenerationResult | null> => {
+  const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-layout`, {
+    prompt: promptTemplate,
+    chat_history: chatHistory,
+    selected_options: selectedOptions,
+  });
+
+  const normalized = normalizeLayoutResponse(response.data);
+  if (!normalized) {
+    return null;
+  }
+
+  const usedFallback = Boolean(response.data?.error);
+
+  return {
+    textResponse: normalized.textResponse,
+    layoutConfig: normalized.layoutConfig,
+    usedFallback,
+    infoMessage: usedFallback
+      ? '后端返回兜底布局，请检查 /generate-layout 的实现。'
+      : undefined,
+  };
+};
+
+const fetchLayoutConfiguration = async (
+  promptTemplate: string,
+  chatHistory: string,
+  selectedOptions: Record<string, string[]>,
+): Promise<LayoutGenerationResult> => {
+  try {
+    const primaryResult = await requestLayoutFromPrimaryEndpoint(
+      promptTemplate,
+      chatHistory,
+      selectedOptions,
+    );
+
+    if (primaryResult) {
+      return primaryResult;
+    }
+
+    return await requestLayoutViaJsonEndpoint(
+      promptTemplate,
+      chatHistory,
+      selectedOptions,
+      '后端返回数据不完整，已通过 /generate-json 重新生成界面配置。',
+    );
+  } catch (error: any) {
+    if (axios.isAxiosError(error)) {
+      const fallbackMessage = `调用 /generate-layout 失败${
+        error.response?.status ? `（HTTP ${error.response.status}）` : ''
+      }，已通过 /generate-json 重试。`;
+      return await requestLayoutViaJsonEndpoint(
+        promptTemplate,
+        chatHistory,
+        selectedOptions,
+        fallbackMessage,
+      );
+    }
+    throw error;
+  }
+};
+
+const buildLocalFallbackResult = (infoMessage?: string): LayoutGenerationResult => {
+  const fallback = createFallbackLayoutResult();
+  return {
+    textResponse: fallback.textResponse,
+    layoutConfig: fallback.layoutConfig,
+    usedFallback: true,
+    infoMessage,
+  };
+};
 
 const ChatScreen = ({ navigation }: any) => {
   const { demoMode, setDemoMode } = useAppConfig();
@@ -181,7 +323,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
     }
 
     try {
-      const serverUrl = 'http://10.162.249.143:5001/generate-json';
+      const serverUrl = `${LIVE_SERVER_BASE_URL}/generate-json`;
       
       const prompt = isFirstUserMessage 
         ? FORM_GENERATION_PROMPT.replace('{USER_PROMPT}', inputText)
@@ -234,16 +376,15 @@ Based on all this information, generate the final, detailed text-to-image prompt
   };
 
   const handleGenerateEdit = async () => {
-    // 1. Prepare context for the LLM
-    const chatHistory = messages.map(m => `${m.user._id === 1 ? 'User' : 'Bot'}: ${m.text}`).join('\n');
+    const chatHistory = messages
+      .map(m => `${m.user._id === 1 ? 'User' : 'Bot'}: ${m.text}`)
+      .join('\n');
     const selectedOptionsString = JSON.stringify(selectedOptions, null, 2);
 
-    // 2. Create the prompt
     const prompt = PROMPT_SUMMARIZATION_PROMPT
       .replace('{CHAT_HISTORY}', chatHistory)
       .replace('{SELECTED_OPTIONS}', selectedOptionsString);
 
-    // 3. Call the LLM to get the final prompt
     try {
       if (demoMode) {
         Alert.alert('Demo 模式提示词', DEMO_FINAL_PROMPT);
@@ -257,28 +398,50 @@ Based on all this information, generate the final, detailed text-to-image prompt
         return;
       }
 
-      const serverUrl = 'http://10.162.148.181:5001/generate-text';
-      const response = await axios.post(serverUrl, { prompt });
+      const layoutResult = await fetchLayoutConfiguration(
+        prompt,
+        chatHistory,
+        selectedOptions,
+      );
 
-      if (response.data && response.data.text_response) {
-        // 4. Display the result in an alert
-        Alert.alert("Generated Image Prompt", response.data.text_response);
-        navigation.navigate('EditScreen', {
-          layoutConfig: response.data.layout_config,
-          generatedPrompt: response.data.text_response,
-          chatHistory,
-          selectedOptions,
-          mode: 'live',
-        });
-      } else {
-        Alert.alert("Error", "Failed to generate the final prompt.");
-      }
+      const alertTitle = layoutResult.usedFallback
+        ? '提示词已生成（使用兜底布局）'
+        : 'Generated Image Prompt';
+      const alertMessage = layoutResult.infoMessage
+        ? `${layoutResult.infoMessage}\n\n${layoutResult.textResponse}`
+        : layoutResult.textResponse;
+
+      Alert.alert(alertTitle, alertMessage);
+
+      navigation.navigate('EditScreen', {
+        layoutConfig: layoutResult.layoutConfig,
+        generatedPrompt: layoutResult.textResponse,
+        chatHistory,
+        selectedOptions,
+        mode: 'live',
+      });
     } catch (error) {
-      console.error("Error generating final prompt:", error);
-      Alert.alert("Error", "An error occurred while contacting the server.");
+      console.error('Error generating final prompt:', error);
+
+      const fallbackInfo = axios.isAxiosError(error)
+        ? `调用接口失败${error.response?.status ? `（HTTP ${error.response.status}）` : ''}，已使用默认布局，请检查后端服务。`
+        : '生成提示词时发生未知错误，已使用默认布局。';
+
+      const fallbackResult = buildLocalFallbackResult(fallbackInfo);
+      const fallbackAlert = fallbackResult.infoMessage
+        ? `${fallbackResult.infoMessage}\n\n${fallbackResult.textResponse}`
+        : fallbackResult.textResponse;
+
+      Alert.alert('提示词已生成（使用兜底布局）', fallbackAlert);
+
+      navigation.navigate('EditScreen', {
+        layoutConfig: fallbackResult.layoutConfig,
+        generatedPrompt: fallbackResult.textResponse,
+        chatHistory,
+        selectedOptions,
+        mode: 'live',
+      });
     }
-    
-    // navigation.navigate('LoadingScreen', { destination: 'EditScreen', duration: 100 });
   };
 
   return (

@@ -86,7 +86,7 @@ const EditScreen = ({ navigation, route }: any) => {
     }
 
     try {
-      const serverUrl = 'http://10.162.148.181:5001/finalize-config';
+      const serverUrl = 'http://10.162.249.143:5001/finalize-config';
       const response = await axios.post(serverUrl, payload);
 
       Alert.alert('提示', '配置已提交，等待生成结果。');
