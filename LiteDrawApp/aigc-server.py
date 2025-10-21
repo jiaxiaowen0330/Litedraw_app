@@ -274,6 +274,7 @@ def generate_image_handler():
 
     try:
         # 使用专门用于生成图片的模型
+        print("开始调用 Gemini 生成图片...")
         response = client.models.generate_content(
             model="gemini-2.0-flash-preview-image-generation",
             contents=prompt,
@@ -315,6 +316,7 @@ def generate_text_handler():
     try:
         # 使用强大的文本模型，如 gemini-1.5-flash
         # 注意：这里的模型名称与生成图片所用的不同
+        print("开始调用 Gemini 生成文本...")
         response = client.models.generate_content(
             model="gemini-2.5-flash",  # 这是一个高效的文本模型
             contents=prompt
@@ -346,6 +348,7 @@ def generate_json_handler():
     try:
         # 使用强大的文本模型，如 gemini-1.5-flash
         # 注意：这里的模型名称与生成图片所用的不同
+        print("开始调用 Gemini 生成结构化 JSON...")
         response = client.models.generate_content(
             model="gemini-2.5-flash",  # 这是一个高效的文本模型
             contents=prompt,
@@ -388,6 +391,7 @@ def generate_layout_handler():
     print(layout_prompt[:1000])
 
     try:
+        print("开始调用 Gemini 生成动态界面配置...")
         response = client.models.generate_content(
             model="gemini-2.5-flash",
             contents=layout_prompt,
@@ -401,6 +405,7 @@ def generate_layout_handler():
 
         normalized = normalize_layout_response(raw_text)
         if normalized:
+            print("动态界面配置生成成功。")
             return jsonify(normalized)
 
         print("模型返回结果无效，使用兜底配置。")

@@ -13,6 +13,12 @@ import GradientBackground from '../components/GradientBackground';
 const { width, height } = Dimensions.get('window');
 
 const LoadingScreen = ({ navigation, route }: any) => {
+  const params = route?.params ?? {};
+  const destination = params.destination || 'ChatScreen';
+  const duration = typeof params.duration === 'number' ? params.duration : 5000;
+  const destinationParams = params.destinationParams;
+  const autoNavigate = params.autoNavigate ?? true;
+
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const scaleAnim = useRef(new Animated.Value(0.8)).current;
   const dotAnim1 = useRef(new Animated.Value(0)).current;
@@ -22,21 +28,22 @@ const LoadingScreen = ({ navigation, route }: any) => {
 
   useEffect(() => {
     // 启动动画序列
-    startAnimations();
-    
-    // 获取路由参数
-    const destination = route?.params?.destination || 'ChatScreen';
-    const duration = route?.params?.duration || 5000;
-    
-    // 根据参数跳转到目标页面
+    const animationDuration = autoNavigate ? duration : 6000;
+    startAnimations(animationDuration);
+
+    if (!autoNavigate) {
+      return;
+    }
+
     const timer = setTimeout(() => {
-      navigation.replace(destination);
+      navigation.replace(destination, destinationParams);
     }, duration);
 
     return () => clearTimeout(timer);
-  }, [navigation, route]);
+  }, [autoNavigate, destination, destinationParams, duration, navigation]);
 
-  const startAnimations = () => {
+  const startAnimations = (totalDuration: number) => {
+    const safeTotalDuration = Math.max(totalDuration, 2500);
     // 主容器淡入和缩放
     Animated.parallel([
       Animated.timing(fadeAnim, {
@@ -93,8 +100,8 @@ const LoadingScreen = ({ navigation, route }: any) => {
     setTimeout(dotAnimation, 1000);
 
     // 进度条动画 - 根据总时长调整
-    const totalDuration = route?.params?.duration || 5000;
-    const progressDuration = totalDuration - 1500; // 留1.5秒给其他动画
+    const animationDelay = 1500;
+    const progressDuration = Math.max(safeTotalDuration - animationDelay, 1000);
     
     setTimeout(() => {
       Animated.timing(progressAnim, {

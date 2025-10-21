@@ -114,15 +114,15 @@ export const FALLBACK_LAYOUT_CONFIG: DynamicLayoutConfig = {
 };
 
 const COMPONENT_LIBRARY_PROMPT = `
-可用的组件类型（type 字段）及字段要求如下：
-- info: 需要提供 id, type="info", title（可选）, body（主要内容）, icon（可选）。
-- chip-group: 需要 id, title, options（数组，包含 id 和 label，可选 description）, multiple（布尔值，可选，默认 false）, defaultValue（可选数组，仅使用 options 中的 id）。
-- color-palette: 需要 id, title, options（数组，包含 id, label, colors[hex], 可选 description）, defaultOptionId（可选，取 options 中的 id）。
-- slider-group: 需要 id, title, sliders（数组，包含 id, label, min, max, 可选 step 与 defaultValue）。
-- ratio-selector: 需要 id, title, options（数组，包含 id, label, width, height）, defaultOptionId（可选）。
-- toggle-list: 需要 id, title, options（数组，包含 id, label, 可选 description 与 defaultActive 布尔值）。
-- text-area: 需要 id, title, 可选 placeholder、defaultValue、maxLength、autoGrow。
-- media-uploader: 需要 id, title, description（可选）, allowMultiple（可选布尔值）, slots（数组，包含 id, label, 可选 description、defaultEnabled、defaultUri、removable）, 可选 uploadToggleLabel / placeholderLabel / addButtonLabel。
+可用的组件类型（type 字段）及字段要求如下（同时说明典型用途与触发场景，便于精准选型）：
+- info: 需要提供 id, type="info", title（可选）, body（主要内容）, icon（可选）。用于单向信息提示或总结描述，当需要在界面顶部给出背景、重点提醒或最终配置说明时使用。
+- chip-group: 需要 id, title, options（数组，包含 id 和 label，可选 description）, multiple（布尔值，可选，默认 false）, defaultValue（可选数组，仅使用 options 中的 id）。适合离散选项的单选/多选标签，如目标群体、风格倾向、功能重点等分类维度。
+- color-palette: 需要 id, title, options（数组，包含 id, label, colors[hex], 可选 description）, defaultOptionId（可选，取 options 中的 id）。用于展示预设色板或主题配色，当需要引导用户快速选择组合色彩方案时使用。
+- slider-group: 需要 id, title, sliders（数组，包含 id, label, min, max, 可选 step 与 defaultValue）。适合连续数值调节（0-10、百分比、权重等），常用于风格权重、对比度、强度等可量化的参数。
+- ratio-selector: 需要 id, title, options（数组，包含 id, label, width, height）, defaultOptionId（可选）。用于画幅比例或构图模式选择，特别适合一组少量固定比例的卡片式选择。
+- toggle-list: 需要 id, title, options（数组，包含 id, label, 可选 description 与 defaultActive 布尔值）。适合多项可开关的要素，如需要启用/关闭的图层、修饰元素或功能块。
+- text-area: 需要 id, title, 可选 placeholder、defaultValue、maxLength、autoGrow。用于自由文本输入，如文案草稿、创意备注、细节补充等。
+- media-uploader: 需要 id, title, description（可选）, allowMultiple（可选布尔值）, slots（数组，包含 id, label, 可选 description、defaultEnabled、defaultUri、removable）, 可选 uploadToggleLabel / placeholderLabel / addButtonLabel。适合管理参考素材或占位图，明确各素材位的标签、默认启用状态与是否可增删。
 
 所有 id 请使用 kebab-case，仅包含小写字母、数字和连字符。
 标题及描述可以根据上下文使用中文，选项 label 同样建议使用中文。
@@ -152,6 +152,16 @@ const LAYOUT_INSTRUCTION_PROMPT = `
 - components 内只能使用上文列表中的组件类型，并确保字段齐全、默认值合理。
 
 {component_library}
+
+示例推理过程 1（请先分析再输出结果）：
+- 用户目标：希望打造“太空主题咖啡店宣传海报”，强调霓虹光感与甜品陈列。
+- 推理：核心要素包括主产品、灯光氛围、色彩与文案；可使用 media-uploader 上传咖啡店产品元素；可通过 toggle-list 管理特色元素，通过 chip-group 选择主打客群和宣传目标，通过 color-palette 固定霓虹配色方案。
+- 结果摘要：在「内容要素」「视觉基调」「文字创意」三个 section 中分别安排 toggle-list、color-palette、text-area 等组件，帮助用户快速调整重点。
+
+示例推理过程 2（请结合上下文灵活调整）：
+- 用户目标：制作“小朋友科学实验课堂”插画，要求有实验工具、明亮色彩和安全提示。
+- 推理：需要控制实验设备素材、选择教室风格、补充安全文案；可使用 media-uploader 上传示例元素，chip-group 控制课堂场景细节，slider-group 调节活泼与理性比例。
+- 结果摘要：分为「素材管理」「场景布置」「氛围调节」三个 section，分别放置 media-uploader、chip-group、slider-group 组件。
 
 示例结构（仅供参考，请结合当前需求自定义内容）：
 {example_layout}

@@ -1,5 +1,5 @@
 import axios from 'axios';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { 
   View, 
   Text, 
@@ -10,7 +10,6 @@ import {
   SafeAreaView, 
   Image, 
   ScrollView,
-  Alert,
   Switch
 } from 'react-native';
 import GradientBackground from '../components/GradientBackground';
@@ -233,10 +232,12 @@ Based on all this information, generate the final, detailed text-to-image prompt
     createdAt: Date;
     user: { _id: number | string; name?: string };
     form?: Array<{ title: string; options: string[] }>;
+    isTyping?: boolean;
   }
 
   const [messages, setMessages] = useState<IMessage[]>([createWelcomeMessage()]);
   const [selectedOptions, setSelectedOptions] = useState<Record<string, string[]>>({});
+  const [isGeneratingEdit, setIsGeneratingEdit] = useState(false);
   const resetConversation = useCallback(
     (nextDemoMode: boolean) => {
       setMessages([createWelcomeMessage()]);
@@ -248,6 +249,29 @@ Based on all this information, generate the final, detailed text-to-image prompt
 
 
   const scrollViewRef = useRef<ScrollView>(null);
+
+  const latestFormSections = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (message.user._id === 2 && Array.isArray(message.form) && message.form.length > 0) {
+        return message.form;
+      }
+    }
+    return null;
+  }, [messages]);
+
+  const isFormComplete = useMemo(() => {
+    if (!latestFormSections || latestFormSections.length === 0) {
+      return true;
+    }
+    return latestFormSections.every(section => {
+      const selections = selectedOptions[section.title] ?? [];
+      return selections.length > 0;
+    });
+  }, [latestFormSections, selectedOptions]);
+
+  const isGenerateButtonDisabled =
+    isGeneratingEdit || (latestFormSections ? !isFormComplete : false);
 
   useEffect(() => {
     if (scrollViewRef.current) {
@@ -316,11 +340,22 @@ Based on all this information, generate the final, detailed text-to-image prompt
     setInputText('');
 
     const isFirstUserMessage = updatedMessages.filter(m => m.user._id === 1).length === 1;
+    let typingMessageId: string | null = null;
 
     if (demoMode) {
       handleDemoSend(updatedMessages, isFirstUserMessage);
       return;
     }
+
+    typingMessageId = `typing-${Date.now()}`;
+    const typingMessage: IMessage = {
+      _id: typingMessageId,
+      text: 'Agent 输入中...',
+      createdAt: new Date(),
+      user: { _id: 2, name: 'Bot' },
+      isTyping: true,
+    };
+    setMessages(prev => [...prev, typingMessage]);
 
     try {
       const serverUrl = `${LIVE_SERVER_BASE_URL}/generate-json`;
@@ -345,6 +380,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
                 : response.data;
             botResponseText = parsedData.text_response;
             form = parsedData.form;
+            setSelectedOptions({});
           } catch (e) {
             console.error("Failed to parse form JSON:", e);
             botResponseText = "抱歉，我生成表单时遇到了问题。我们可以先聊聊您想画什么。";
@@ -361,7 +397,17 @@ Based on all this information, generate the final, detailed text-to-image prompt
           user: { _id: 2, name: 'Bot' },
           form: form,
         };
-        setMessages(prevMessages => [...prevMessages, newBotMessage]);
+        setMessages(prevMessages => {
+          const filteredMessages =
+            typingMessageId !== null
+              ? prevMessages.filter(message => message._id !== typingMessageId)
+              : prevMessages;
+          return [...filteredMessages, newBotMessage];
+        });
+      } else if (typingMessageId !== null) {
+        setMessages(prevMessages =>
+          prevMessages.filter(message => message._id !== typingMessageId),
+        );
       }
     } catch (error) {
       console.error("Error fetching from server:", error);
@@ -371,11 +417,21 @@ Based on all this information, generate the final, detailed text-to-image prompt
         createdAt: new Date(),
         user: { _id: 2, name: 'Bot' },
       };
-      setMessages(prevMessages => [...prevMessages, errorBotMessage]);
+      setMessages(prevMessages => {
+        const filteredMessages =
+          typingMessageId !== null
+            ? prevMessages.filter(message => message._id !== typingMessageId)
+            : prevMessages;
+        return [...filteredMessages, errorBotMessage];
+      });
     }
   };
 
   const handleGenerateEdit = async () => {
+    if (isGeneratingEdit || !isFormComplete) {
+      return;
+    }
+
     const chatHistory = messages
       .map(m => `${m.user._id === 1 ? 'User' : 'Bot'}: ${m.text}`)
       .join('\n');
@@ -385,10 +441,13 @@ Based on all this information, generate the final, detailed text-to-image prompt
       .replace('{CHAT_HISTORY}', chatHistory)
       .replace('{SELECTED_OPTIONS}', selectedOptionsString);
 
+    setIsGeneratingEdit(true);
+    navigation.navigate('LoadingScreen', { autoNavigate: false });
+
     try {
       if (demoMode) {
-        Alert.alert('Demo 模式提示词', DEMO_FINAL_PROMPT);
-        navigation.navigate('EditScreen', {
+        await new Promise(resolve => setTimeout(resolve, 600));
+        navigation.replace('EditScreen', {
           layoutConfig: DEMO_LAYOUT_CONFIG,
           generatedPrompt: DEMO_FINAL_PROMPT,
           chatHistory,
@@ -404,16 +463,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
         selectedOptions,
       );
 
-      const alertTitle = layoutResult.usedFallback
-        ? '提示词已生成（使用兜底布局）'
-        : 'Generated Image Prompt';
-      const alertMessage = layoutResult.infoMessage
-        ? `${layoutResult.infoMessage}\n\n${layoutResult.textResponse}`
-        : layoutResult.textResponse;
-
-      Alert.alert(alertTitle, alertMessage);
-
-      navigation.navigate('EditScreen', {
+      navigation.replace('EditScreen', {
         layoutConfig: layoutResult.layoutConfig,
         generatedPrompt: layoutResult.textResponse,
         chatHistory,
@@ -423,24 +473,17 @@ Based on all this information, generate the final, detailed text-to-image prompt
     } catch (error) {
       console.error('Error generating final prompt:', error);
 
-      const fallbackInfo = axios.isAxiosError(error)
-        ? `调用接口失败${error.response?.status ? `（HTTP ${error.response.status}）` : ''}，已使用默认布局，请检查后端服务。`
-        : '生成提示词时发生未知错误，已使用默认布局。';
+      const fallbackResult = buildLocalFallbackResult('生成界面失败，已使用默认布局。');
 
-      const fallbackResult = buildLocalFallbackResult(fallbackInfo);
-      const fallbackAlert = fallbackResult.infoMessage
-        ? `${fallbackResult.infoMessage}\n\n${fallbackResult.textResponse}`
-        : fallbackResult.textResponse;
-
-      Alert.alert('提示词已生成（使用兜底布局）', fallbackAlert);
-
-      navigation.navigate('EditScreen', {
+      navigation.replace('EditScreen', {
         layoutConfig: fallbackResult.layoutConfig,
         generatedPrompt: fallbackResult.textResponse,
         chatHistory,
         selectedOptions,
         mode: 'live',
       });
+    } finally {
+      setIsGeneratingEdit(false);
     }
   };
 
@@ -480,7 +523,14 @@ Based on all this information, generate the final, detailed text-to-image prompt
                       <Image source={images.icons.chatlogo} style={styles.botAvatar} />
                     </View>
                     <View style={styles.botMessageContent}>
-                      <Text style={styles.botMessageText}>{message.text}</Text>
+                      <Text
+                        style={[
+                          styles.botMessageText,
+                          message.isTyping && styles.botTypingText,
+                        ]}
+                      >
+                        {message.text}
+                      </Text>
                       
                       {/* Dynamically render form if it exists */}
                       {message.form && (
@@ -544,8 +594,16 @@ Based on all this information, generate the final, detailed text-to-image prompt
         <GradientButton 
           onPress={handleGenerateEdit}
           style={styles.generateButton}
+          disabled={isGenerateButtonDisabled}
         >
-          <Text style={styles.generateButtonText}>生成编辑界面</Text>
+          <Text
+            style={[
+              styles.generateButtonText,
+              isGenerateButtonDisabled && styles.generateButtonTextDisabled,
+            ]}
+          >
+            生成编辑界面
+          </Text>
         </GradientButton>
 
       </SafeAreaView>
@@ -639,6 +697,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     marginBottom: 16,
+  },
+  botTypingText: {
+    color: '#6F6F6F',
+    fontStyle: 'italic',
   },
   optionsContainer: {
     marginBottom: 10,
@@ -832,6 +894,9 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  generateButtonTextDisabled: {
+    color: '#F0F0F0',
   },
   bottomInputContainer: {
     paddingHorizontal: 16,

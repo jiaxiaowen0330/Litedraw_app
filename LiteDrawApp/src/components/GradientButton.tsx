@@ -6,11 +6,22 @@ interface GradientButtonProps {
   onPress: () => void;
   children: React.ReactNode;
   style?: any;
+  disabled?: boolean;
 }
 
-const GradientButton: React.FC<GradientButtonProps> = ({ onPress, children, style }) => {
+const GradientButton: React.FC<GradientButtonProps> = ({
+  onPress,
+  children,
+  style,
+  disabled = false,
+}) => {
   return (
-    <TouchableOpacity onPress={onPress} style={[styles.button, style]}>
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.button, style, disabled && styles.buttonDisabled]}
+      activeOpacity={disabled ? 1 : undefined}
+    >
       <View style={styles.container}>
         <Svg height="100%" width="100%" style={styles.svg}>
           <Defs>
@@ -38,6 +49,9 @@ const styles = StyleSheet.create({
     shadowRadius: 2.88,
     elevation: 3,
     overflow: 'hidden',
+  },
+  buttonDisabled: {
+    opacity: 0.5,
   },
   container: {
     height: 50,
