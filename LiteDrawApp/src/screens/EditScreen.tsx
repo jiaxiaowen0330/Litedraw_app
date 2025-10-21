@@ -51,6 +51,7 @@ const EditScreen = ({ navigation, route }: any) => {
   const [componentState, setComponentState] = useState<Record<string, any>>(
     () => initializeState(layoutConfig),
   );
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     setComponentState(initializeState(layoutConfig));
@@ -63,14 +64,70 @@ const EditScreen = ({ navigation, route }: any) => {
     }));
   }, []);
 
-  const compilePayload = () => ({
-    mode,
-    generatedPrompt,
-    uiState: componentState,
-    layoutMeta: layoutConfig.meta,
-    selectedOptionsFromChat,
-    chatHistory,
-  });
+  const compilePayload = useCallback(
+    () => ({
+      mode,
+      generatedPrompt,
+      uiState: componentState,
+      layoutMeta: layoutConfig.meta,
+      selectedOptionsFromChat,
+      chatHistory,
+    }),
+    [mode, generatedPrompt, componentState, layoutConfig, selectedOptionsFromChat, chatHistory],
+  );
+
+  const buildStableDiffusionPrompt = useCallback(() => {
+    const payload = compilePayload();
+    const sectionsSummary = layoutConfig.sections
+      .map(section => {
+        const title = section.title || section.id;
+        const components = section.components
+          .map(component => {
+            const label = component.title || component.id;
+            return `${label} [${component.type}]`;
+          })
+          .join('; ');
+        return `- ${title}: ${components || 'No components defined'}`;
+      })
+      .join('\n');
+
+    const metaSummary = layoutConfig.meta?.summary ?? 'N/A';
+    const promptSeed = layoutConfig.meta?.promptSeed ?? 'N/A';
+
+    const lines = [
+      'You are an expert prompt engineer for Stable Diffusion (SDXL). Create a polished prompt ready for SDXL inference.',
+      'Deliver both a positive prompt and a negative prompt.',
+      'Incorporate every relevant detail from the context below. Keep the tone production-ready and avoid redundant phrasing.',
+      '',
+      `Base prompt from conversation: ${payload.generatedPrompt || 'N/A'}`,
+      `Layout summary: ${metaSummary}`,
+      `Prompt seed hint: ${promptSeed}`,
+      '',
+      'Chat form selections (JSON):',
+      JSON.stringify(payload.selectedOptionsFromChat ?? {}, null, 2),
+      '',
+      'Current editing state (JSON):',
+      JSON.stringify(payload.uiState ?? {}, null, 2),
+      '',
+      'Editing layout sections and their components:',
+      sectionsSummary,
+    ];
+
+    if (payload.chatHistory) {
+      lines.push('', 'Conversation reference:', payload.chatHistory);
+    }
+
+    lines.push(
+      '',
+      'Output strictly in the following format:',
+      'Positive Prompt: <your SDXL positive prompt here>',
+      'Negative Prompt: <your SDXL negative prompt here>',
+      '',
+      'Ensure the prompts are in English and highlight the most important creative requirements. Avoid placeholders or meta commentary.'
+    );
+
+    return lines.join('\n');
+  }, [compilePayload, layoutConfig]);
 
   const handleGenerate = async () => {
     const payload = compilePayload();
@@ -85,20 +142,31 @@ const EditScreen = ({ navigation, route }: any) => {
       return;
     }
 
-    try {
-      const serverUrl = 'http://10.162.249.143:5001/finalize-config';
-      const response = await axios.post(serverUrl, payload);
+    setIsSubmitting(true);
 
-      Alert.alert('提示', '配置已提交，等待生成结果。');
+    try {
+      const promptForLLM = buildStableDiffusionPrompt();
+      const serverUrl = 'http://10.162.249.143:5001/generate-text';
+      const response = await axios.post(serverUrl, { prompt: promptForLLM });
+
+      const stablePrompt = response.data?.text_response;
+      if (!stablePrompt) {
+        throw new Error('Empty prompt returned from LLM');
+      }
 
       navigation.navigate('LoadingScreen', {
         destination: 'PreviewScreen',
         duration: 2000,
-        response: response.data,
+        destinationParams: {
+          stableDiffusionPrompt: stablePrompt,
+          generationContext: payload,
+        },
       });
     } catch (error) {
-      console.error('Failed to submit configuration:', error);
-      Alert.alert('Error', '提交配置到服务器时出现问题，请稍后重试。');
+      console.error('Failed to generate Stable Diffusion prompt:', error);
+      Alert.alert('Error', '生成 Stable Diffusion 提示词时出现问题，请稍后重试。');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -196,8 +264,19 @@ const EditScreen = ({ navigation, route }: any) => {
         </ScrollView>
 
         <View style={styles.bottomBar}>
-          <GradientButton onPress={handleGenerate} style={styles.generateButton}>
-            <Text style={styles.generateButtonText}>生成预览</Text>
+          <GradientButton
+            onPress={handleGenerate}
+            style={styles.generateButton}
+            disabled={isSubmitting}
+          >
+            <Text
+              style={[
+                styles.generateButtonText,
+                isSubmitting && styles.generateButtonTextDisabled,
+              ]}
+            >
+              {isSubmitting ? '正在生成...' : '生成预览'}
+            </Text>
           </GradientButton>
         </View>
       </SafeAreaView>
@@ -433,6 +512,9 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  generateButtonTextDisabled: {
+    color: '#E0E0E0',
   },
 });
 
