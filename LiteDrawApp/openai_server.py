@@ -1,392 +1,327 @@
+# server.py
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from openai import OpenAI
-from textwrap import dedent
 import json
 import os
+import re
+from typing import Optional
 
+from prompt_templates import (
+    FALLBACK_LAYOUT_CONFIG,
+    build_layout_prompt,
+    extend_prompt_with_layout_instructions,
+    normalize_layout_response,
+)
 
 app = Flask(__name__)
 CORS(app)
 
-# --- OpenAI API 配置 ---
-API_KEY = os.getenv("OPENAI_API_KEY")
-if not API_KEY:
+# ----------------------------
+# 配置与客户端初始化
+# ----------------------------
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+if not OPENAI_API_KEY:
     raise ValueError("OPENAI_API_KEY 环境变量未设置！")
 
-client = OpenAI(api_key=API_KEY,base_url="https://openrouter.ai/api/v1")
+# OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1"
+# 兼容你原始代码：优先使用传入构造的 base_url（如果你硬编码了 openrouter，可把上一行改回 openrouter）
+OPENAI_BASE_URL = "https://openrouter.ai/api/v1"  # 如果你坚持使用 OpenRouter，打开这行并注释上一行
 
-FALLBACK_LAYOUT_CONFIG = {
-    "meta": {
-        "summary": "默认动态界面，用于在模型返回异常时兜底。",
-        "sourcePrompt": "",
-        "promptSeed": "fallback-default-layout",
-    },
-    "sections": [
-        {
-            "id": "creative-direction",
-            "title": "创意方向",
-            "description": "选择画面整体的风格基调与氛围。",
-            "components": [
-                {
-                    "type": "chip-group",
-                    "id": "visual-style",
-                    "title": "视觉风格",
-                    "multiple": True,
-                    "options": [
-                        {"id": "realistic", "label": "写实风"},
-                        {"id": "stylized", "label": "风格化"},
-                        {"id": "minimal", "label": "极简风"},
-                        {"id": "vintage", "label": "复古风"},
-                    ],
-                    "defaultValue": ["stylized"],
-                },
-                {
-                    "type": "chip-group",
-                    "id": "mood",
-                    "title": "画面情绪",
-                    "multiple": True,
-                    "options": [
-                        {"id": "calm", "label": "宁静"},
-                        {"id": "energetic", "label": "活力"},
-                        {"id": "mysterious", "label": "神秘"},
-                        {"id": "romantic", "label": "浪漫"},
-                    ],
-                    "defaultValue": ["energetic"],
-                },
-            ],
-        },
-        {
-            "id": "composition",
-            "title": "构图参数",
-            "components": [
-                {
-                    "type": "ratio-selector",
-                    "id": "aspect-ratio",
-                    "title": "画幅比例",
-                    "options": [
-                        {"id": "1:1", "label": "1:1", "width": 40, "height": 40},
-                        {"id": "3:4", "label": "3:4", "width": 32, "height": 42},
-                        {"id": "16:9", "label": "16:9", "width": 48, "height": 28},
-                        {"id": "9:16", "label": "9:16", "width": 28, "height": 48},
-                    ],
-                    "defaultOptionId": "3:4",
-                },
-                {
-                    "type": "slider-group",
-                    "id": "style-balance",
-                    "title": "风格权重",
-                    "sliders": [
-                        {
-                            "id": "detail-vs-minimal",
-                            "label": "写实 vs. 极简",
-                            "min": 0,
-                            "max": 10,
-                            "defaultValue": 5,
-                        },
-                        {
-                            "id": "soft-vs-bold",
-                            "label": "柔和 vs. 强烈",
-                            "min": 0,
-                            "max": 10,
-                            "defaultValue": 5,
-                        },
-                    ],
-                },
-            ],
-        },
-        {
-            "id": "copywriting",
-            "title": "文案要点",
-            "components": [
-                {
-                    "type": "text-area",
-                    "id": "headline-ideas",
-                    "title": "标题文案",
-                    "placeholder": "填写最能突出主题的标题或口号。",
-                    "autoGrow": True,
-                },
-                {
-                    "type": "toggle-list",
-                    "id": "callouts",
-                    "title": "强化元素",
-                    "options": [
-                        {"id": "logo", "label": "品牌 Logo", "defaultActive": True},
-                        {"id": "slogan", "label": "标语"},
-                        {"id": "product", "label": "主打产品"},
-                        {"id": "offer", "label": "优惠信息"},
-                    ],
-                },
-            ],
-        },
-    ],
-}
+# OpenRouter 兼容：自动带上 Referer / X-Title（建议在环境变量中配置）
+default_headers = {}
+if "openrouter.ai" in OPENAI_BASE_URL:
+    site = os.getenv("SITE_URL", "http://localhost")
+    title = os.getenv("APP_TITLE", "LiteDraw Server")
+    default_headers = {
+        "HTTP-Referer": site,
+        "X-Title": title,
+    }
 
-COMPONENT_LIBRARY_PROMPT = dedent("""
-Available component types (type field), required properties, and typical usage:
-- info: Provide id, type="info", optional title, body (main text), optional icon. Use for informational blocks, summaries, or contextual notices.
-- media-uploader: Provide id, title, optional description, optional allowMultiple, slots (array with id, label, optional description/defaultEnabled/defaultUri/removable), and optional uploadToggleLabel/placeholderLabel/addButtonLabel. Manages reference assets or placeholder media with clear slot definitions.
-- chip-group: Provide id, title, options (id, label, optional description), optional multiple (default false), optional defaultValue (option ids). Ideal for discrete single/multi-select categories like audience, goals, or style tags.
-- color-palette: Provide id, title, options (id, label, colors[hex], optional description), optional defaultOptionId. Presents curated color schemes for quick selection.
-- slider-group: Provide id, title, sliders (id, label, min, max, optional step/defaultValue). Suited for continuous numeric controls such as style weights or intensity sliders.
-- ratio-selector: Provide id, title, options (id, label, width, height), optional defaultOptionId. Use for choosing from fixed aspect ratios or composition presets.
-- toggle-list: Provide id, title, options (id, label, optional description, optional defaultActive). Enables toggling independent elements or optional features.
-- text-area: Provide id, title, optional placeholder/defaultValue/maxLength/autoGrow. Supports free-form copy like taglines, notes, or prompt refinements.
+# 模型名兼容：OpenRouter 需要带提供商前缀
+def _with_provider_prefix(model: str) -> str:
+    if "openrouter.ai" not in OPENAI_BASE_URL:
+        return model  # 走官方 OpenAI
+    # OpenRouter 上的 OpenAI 系列常见写法：openai/<model>
+    if not re.match(r"^[\w-]+\/", model):
+        return f"openai/{model}"
+    return model
 
-All ids must be kebab-case, using lowercase letters, numbers, and hyphens only.
-Titles, descriptions, and option labels should remain in Chinese to match the product voice.
-""")
+# 文本与结构化的默认模型（可通过环境变量覆盖）
+DEFAULT_TEXT_MODEL = _with_provider_prefix(os.getenv("OPENAI_TEXT_MODEL", "gpt-4.1-mini"))
+# 图片默认模型（OpenAI 官方为 gpt-image-1；在 OpenRouter 上也通常是 openai/gpt-image-1）
+DEFAULT_IMAGE_MODEL = _with_provider_prefix(os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1"))
 
-LAYOUT_INSTRUCTION_PROMPT = dedent("""
-You are the LiteDraw interface strategy planner. Design a dynamic editing configuration based on the conversation context.
+client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL, default_headers=default_headers)
 
-Context:
----
-Chat transcript:
-{chat_history}
----
-Collected form selections (JSON):
-{selected_options}
----
-
-Tasks:
-1. Summarize the user’s creative intent and produce a fluent English final prompt for a text-to-image model, covering subject, style, mood, lighting, composition, and other key cues.
-2. Build a DynamicLayoutConfig that helps the user refine or adjust their idea. Organize 3–5 sections with at least one component each, focusing on the most relevant controls.
-
-Output requirements:
-- Return a JSON object containing text_response and layout_config.
-- text_response: your English prompt for image generation.
-- layout_config: follow the DynamicLayoutConfig schema. meta must include summary (write it in Chinese), sourcePrompt (exactly text_response), and optional promptSeed (short English tag).
-- Each section requires id, title, optional description, and a components array.
-- Components must come from the curated library above with complete fields and sensible defaults.
-
-{component_library}
-
-Example reasoning 1 (analyze before outputting JSON):
-- User goal: “Space-themed coffee shop poster” highlighting neon lighting and dessert displays.
-- Reasoning: Focus on hero products, lighting mood, palette, and copy. Use media-uploader for assets, toggle-list for highlights, chip-group for audience/goal, and color-palette for neon scheme.
-- Section plan: “Content Highlights,” “Visual Mood,” and “Copywriting,” populated with toggle-list, color-palette, text-area, etc.
-
-Example reasoning 2 (adapt the logic as needed):
-- User goal: Illustrate a “kids’ science lab classroom” with equipment, bright colors, and safety reminders.
-- Reasoning: Manage lab assets, choose classroom style, craft safety copy. Use media-uploader for assets, chip-group for scene details, slider-group to balance playful vs. serious tone.
-- Section plan: “Asset Management,” “Scene Setup,” and “Atmosphere Tuning,” pairing media-uploader, chip-group, slider-group respectively.
-
-Reference layout structure (adapt to the current request):
-{example_layout}
-
-Respond with JSON only; do not add extra commentary or Markdown.
-""").strip()
+# Responses.create 兼容：部分旧版 SDK 暂不支持 response_format 参数
+_RESPONSE_FORMAT_SUPPORT = {"create": None}
+JSON_ONLY_FALLBACK_INSTRUCTION = "请仅返回一个有效的 JSON 对象，不要输出额外说明。"
 
 
-def extend_prompt_with_layout_instructions(base_prompt: str, selected_options: dict) -> str:
-    trimmed_prompt = base_prompt.strip() if isinstance(base_prompt, str) else ""
-    options = selected_options if isinstance(selected_options, dict) else {}
-    options_json = json.dumps(options, ensure_ascii=False, indent=2) if options else "{}"
-    example_layout_json = json.dumps(FALLBACK_LAYOUT_CONFIG, ensure_ascii=False, indent=2)
+def call_responses_create_json_object(prompt: str, *, temperature: float = None,
+                                      fallback_instruction: Optional[str] = JSON_ONLY_FALLBACK_INSTRUCTION):
+    """
+    调用 responses.create，并在 SDK 不支持 response_format 时回退到提示约束。
+    返回 (response, used_response_format)。
+    """
+    prompt_text = prompt if isinstance(prompt, str) else f"{prompt}"
+    kwargs = {
+        "model": DEFAULT_TEXT_MODEL,
+        "input": prompt_text,
+    }
+    if temperature is not None:
+        kwargs["temperature"] = temperature
 
-    extra_instructions = dedent(f"""
-Additional output requirements:
-1. Respond with a JSON object containing "text_response" and "layout_config".
-   - "text_response": the natural, detailed English prompt you would produce.
-   - "layout_config": follow the DynamicLayoutConfig structure with meta and sections.
-2. meta must include summary (keep it in Chinese), sourcePrompt (equal to text_response), and optional promptSeed (short English phrase).
-3. Sections may only use the component types listed below and must satisfy their field requirements.
-{COMPONENT_LIBRARY_PROMPT}
-4. Whenever reference assets could help, include at least one media-uploader section with clearly labeled slots (when uncertain, default to providing one).
-5. Create 3–5 sections tailored to the scenario, ensuring default values align with option ids.
-6. Output raw JSON only—no supplementary commentary or Markdown.
+    support = _RESPONSE_FORMAT_SUPPORT["create"]
+    if support is not False:
+        kwargs_with_format = dict(kwargs)
+        kwargs_with_format["response_format"] = {"type": "json_object"}
+        try:
+            resp = client.responses.create(**kwargs_with_format)
+            _RESPONSE_FORMAT_SUPPORT["create"] = True
+            return resp, True
+        except TypeError as exc:
+            if "response_format" in str(exc):
+                if _RESPONSE_FORMAT_SUPPORT["create"] is not False:
+                    print("⚠️ 当前 OpenAI SDK 不支持 response_format 参数，将改为通过提示约束 JSON 输出。")
+                _RESPONSE_FORMAT_SUPPORT["create"] = False
+            else:
+                raise
 
-Form selections for reference (JSON): {options_json}
+    prompt_for_fallback = prompt_text or ""
+    if fallback_instruction:
+        instruction = fallback_instruction.strip()
+        if instruction and instruction not in prompt_for_fallback:
+            separator = "\n\n" if prompt_for_fallback and not prompt_for_fallback.endswith("\n") else ""
+            prompt_for_fallback = f"{prompt_for_fallback}{separator}{instruction}"
+    kwargs["input"] = prompt_for_fallback
+    resp = client.responses.create(**kwargs)
+    return resp, False
 
-Example layout_config structure (use as structural inspiration only):
-{example_layout_json}
-""").strip()
-
-    if trimmed_prompt:
-        return f"{trimmed_prompt}\n\n{extra_instructions}"
-    return extra_instructions
-
-
-def build_layout_prompt(chat_history: str, selected_options: dict, final_prompt_hint: str = "") -> str:
-    history = chat_history.strip() if chat_history else "N/A"
-    options = selected_options if isinstance(selected_options, dict) else {}
-    options_json = json.dumps(options, ensure_ascii=False, indent=2) if options else "N/A"
-    example_layout_json = json.dumps(FALLBACK_LAYOUT_CONFIG, ensure_ascii=False, indent=2)
-    hint = final_prompt_hint.strip() if isinstance(final_prompt_hint, str) else ""
-    hint_text = hint or "N/A"
-
-    prompt = LAYOUT_INSTRUCTION_PROMPT.format(
-        chat_history=history,
-        selected_options=options_json,
-        component_library=COMPONENT_LIBRARY_PROMPT,
-        example_layout=example_layout_json,
-    )
-    if hint:
-        prompt += f"\n\nAdditional note:\n- If a preliminary English prompt already exists, you may reference it: {hint_text}\nUse it as guidance while refining the final output."
-    return prompt
-
-
-def normalize_layout_response(raw_text: str):
-    try:
-        parsed = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
-        print(f"JSON 解析失败: {exc}")
-        return None
-
-    if not isinstance(parsed, dict):
-        return None
-
-    text_response = parsed.get("text_response")
-    layout_config = parsed.get("layout_config")
-
-    if not isinstance(layout_config, dict):
-        layout_config = {}
-
-    sections = layout_config.get("sections")
-    if not isinstance(sections, list):
-        layout_config["sections"] = []
-
-    meta = layout_config.get("meta") if isinstance(layout_config.get("meta"), dict) else {}
-
-    if not text_response:
-        text_response = meta.get("sourcePrompt")
-
-    if not text_response:
-        print("返回结果缺少 text_response。")
-        return None
-
-    meta.setdefault("sourcePrompt", text_response)
-    meta.setdefault("summary", "根据对话生成的动态编辑界面。")
-    layout_config["meta"] = meta
-    parsed["layout_config"] = layout_config
-    parsed["text_response"] = text_response
-
-    return parsed
-
-
+# ----------------------------
+# Responses 解析辅助
+# ----------------------------
 def extract_text_from_response(response):
     """
-    尝试从 OpenAI Responses API 的返回结果中提取文本，确保兼容不同的内容块类型。
+    优先使用 SDK 的便捷属性，退化到扫描 output -> content。
     """
+    # 1) 便捷属性
+    txt = getattr(response, "output_text", None)
+    if isinstance(txt, str) and txt.strip():
+        return txt.strip()
+
+    # 2) 兼容扫描
+    items = getattr(response, "output", None) or []
     texts = []
-    output_items = getattr(response, "output", None) or []
-    for item in output_items:
+    for item in items:
         if getattr(item, "type", "") != "message":
             continue
         for content in getattr(item, "content", []) or []:
+            # output_text
             if getattr(content, "type", "") == "output_text":
-                text_value = getattr(content, "text", "")
-                if text_value:
-                    texts.append(text_value)
-
-    # 某些版本的 SDK 提供 output_text 便捷属性
-    if not texts:
-        text_attr = getattr(response, "output_text", "")
-        if text_attr:
-            texts.append(text_attr)
-
+                val = getattr(content, "text", "")
+                if val:
+                    texts.append(val)
+            else:
+                # 某些实现仍把文本放在 text 字段
+                val = getattr(content, "text", None)
+                if val:
+                    texts.append(val)
     combined = "\n".join(texts).strip()
-    return combined if combined else None
+    return combined or None
 
 
-# --- 接口1: 生成图片 ---
+def extract_json_object_text(response):
+    """
+    在 response_format={"type":"json_object"} 下，OpenAI SDK 会让 output_text 返回“有效 JSON 字符串”。
+    这里统一从 output_text 取，再尝试 json.loads。
+    """
+    txt = extract_text_from_response(response)
+    if not txt:
+        return None, None
+    try:
+        parsed = json.loads(txt)
+        return txt, parsed
+    except Exception:
+        # 某些网关可能把 JSON 放到 content.json；尝试扫描
+        items = getattr(response, "output", None) or []
+        for item in items:
+            if getattr(item, "type", "") != "message":
+                continue
+            for content in getattr(item, "content", []) or []:
+                jv = getattr(content, "json", None)
+                if isinstance(jv, (dict, list)):
+                    return json.dumps(jv, ensure_ascii=False), jv
+                if isinstance(jv, str):
+                    try:
+                        return jv, json.loads(jv)
+                    except Exception:
+                        pass
+        # 解析失败，返回原始文本
+        return txt, None
+
+
+# ----------------------------
+# 启动健康检查
+# ----------------------------
+def perform_startup_healthcheck():
+    try:
+        print("执行启动健康检查：请求模型返回 'pong' ...")
+        resp = client.responses.create(
+            model=DEFAULT_TEXT_MODEL,
+            input="请仅回复单词 pong。"
+        )
+        text = extract_text_from_response(resp) or ""
+        if text.strip().lower() == "pong":
+            print("✅ 连接正常。")
+        else:
+            print(f"⚠️ 健康检查返回异常内容：{text}")
+    except Exception as exc:
+        print(f"❌ 启动健康检查失败：{exc}")
+
+
+# ----------------------------
+# 接口1：生成图片
+# ----------------------------
 @app.route("/generate-image", methods=["POST"])
 def generate_image_handler():
-    json_data = request.get_json()
-    if not json_data or "prompt" not in json_data:
+    data = request.get_json() or {}
+    prompt = data.get("prompt", "")
+    if not prompt:
         return jsonify({"error": "请求失败，请在 JSON body 中提供 \"prompt\" 字段"}), 400
 
-    prompt = json_data["prompt"]
     print(f"收到图片生成请求，prompt: {prompt}")
 
     try:
-        print("开始调用 OpenAI 生成图片...")
-        response = client.images.generate(
-            model="gpt-image-1",
+        print("开始调用图片模型...")
+        # 优先使用 OpenAI 的 images.generate；OpenRouter 也可代理 openai/gpt-image-1
+        resp = client.images.generate(
+            model=DEFAULT_IMAGE_MODEL,
             prompt=prompt,
         )
-
-        if response.data:
-            image_data = response.data[0]
-            base64_image = image_data.b64_json
-            print("图片生成成功，以 Base64 格式返回。")
-            return jsonify({"prompt": prompt, "image_base64": base64_image})
-
-        print("API 返回结果中未找到图片数据。")
-        return jsonify({"error": "API 返回结果中未找到图片"}), 500
-
+        if getattr(resp, "data", None):
+            img0 = resp.data[0]
+            base64_image = getattr(img0, "b64_json", None)
+            if base64_image:
+                print("图片生成成功，以 Base64 返回。")
+                return jsonify({"prompt": prompt, "image_base64": base64_image})
+        return jsonify({"error": "API 返回结果中未找到图片"}), 502
     except Exception as e:
         print(f"图片生成时发生错误: {e}")
-        return jsonify({"error": f"服务器内部错误: {e}"}), 500
+        # 某些网关不支持 images 接口；给出指引
+        hint = "目标网关可能不支持 images 端点。若使用 OpenRouter，请确认模型支持或切换到官方 OpenAI 基础域。"
+        return jsonify({"error": f"服务器内部错误: {e}", "hint": hint}), 500
 
 
-# --- 接口2: 生成文字 ---
+# ----------------------------
+# 接口2：生成文本
+# ----------------------------
 @app.route("/generate-text", methods=["POST"])
 def generate_text_handler():
-    json_data = request.get_json()
-    if not json_data or "prompt" not in json_data:
+    data = request.get_json() or {}
+    prompt = data.get("prompt", "")
+    if not prompt:
         return jsonify({"error": "请求失败，请在 JSON body 中提供 \"prompt\" 字段"}), 400
 
-    prompt = json_data["prompt"]
     print(f"收到文本生成请求，prompt: {prompt}")
 
     try:
-        print("开始调用 OpenAI 生成文本...")
-        response = client.responses.create(
-            model="gpt-4.1-mini",
+        resp = client.responses.create(
+            model=DEFAULT_TEXT_MODEL,
             input=prompt,
         )
-
-        text_response = extract_text_from_response(response)
-        if text_response is None:
+        text = extract_text_from_response(resp)
+        if not text:
             raise ValueError("未能从模型返回结果中提取文本内容。")
-
-        print(f"文本生成成功: {text_response}")
-        return jsonify({"prompt": prompt, "text_response": text_response})
-
+        print(f"文本生成成功。")
+        return jsonify({"prompt": prompt, "text_response": text})
     except Exception as e:
         print(f"文本生成时发生错误: {e}")
         return jsonify({"error": f"服务器内部错误: {e}"}), 500
 
 
-# --- 接口3: 生成结构化 JSON ---
+# ----------------------------
+# 接口3：生成结构化 JSON
+# 支持两种用法：
+# A) 简单 JSON 模式：response_format={"type":"json_object"}
+# B) 强校验 Schema：传 body.schema（JSON Schema 对象），使用 responses.parse + json_schema
+# ----------------------------
 @app.route("/generate-json", methods=["POST"])
 def generate_json_handler():
-    json_data = request.get_json()
-    if not json_data or "prompt" not in json_data:
+    data = request.get_json() or {}
+    prompt = data.get("prompt", "")
+    schema = data.get("schema")  # 可选：JSON Schema 对象
+    if not prompt:
         return jsonify({"error": "请求失败，请在 JSON body 中提供 \"prompt\" 字段"}), 400
 
-    prompt = json_data["prompt"]
-    print(f"收到结构化 JSON 生成请求，prompt: {prompt}")
+    print(f"收到结构化 JSON 生成请求，prompt: {prompt[:200]}...  schema={'yes' if schema else 'no'}")
 
     try:
-        print("开始调用 OpenAI 生成结构化 JSON...")
-        response = client.responses.create(
-            model="gpt-4.1-mini",
-            input=prompt,
-            response_format={"type": "json_object"},
-        )
+        # B) 如果提供了 schema，则走严格结构化（更推荐）
+        if isinstance(schema, dict):
+            resp = client.responses.parse(
+                model=DEFAULT_TEXT_MODEL,
+                input=prompt,
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": schema.get("title", "StructuredOutput"),
+                        "schema": schema,
+                        "strict": True,
+                    },
+                },
+                # 可选：max_output_tokens=2048
+            )
+            payload = getattr(resp, "output_parsed", None)
+            if payload is None:
+                # 保险：从文本再 parse 一次
+                txt = extract_text_from_response(resp) or ""
+                try:
+                    payload = json.loads(txt)
+                except Exception:
+                    pass
+            if payload is None:
+                raise ValueError("未能解析到符合 schema 的 JSON。")
+            return jsonify({
+                "prompt": prompt,
+                "json_object": payload,
+                "mode": "json_schema",
+            })
 
-        text_response = extract_text_from_response(response)
-        if text_response is None:
-            raise ValueError("未能从模型返回结果中提取文本内容。")
-
-        print(f"JSON 生成成功: {text_response}")
-        return jsonify({"prompt": prompt, "text_response": text_response})
-
+        # A) 否则走 JSON 模式（保证有效 JSON，但不保证 schema）
+        resp, _used_response_format = call_responses_create_json_object(prompt)
+        raw, parsed = extract_json_object_text(resp)
+        if parsed is None:
+            # 少数网关可能返回纯文本；最后再试一次文本->json
+            try:
+                parsed = json.loads(raw or "")
+            except Exception:
+                pass
+        if parsed is None:
+            return jsonify({"prompt": prompt, "text_response": raw or ""}), 200
+        return jsonify({
+            "prompt": prompt,
+            "text_response": json.dumps(parsed, ensure_ascii=False),
+            "json_object": parsed,
+            "mode": "json_object",
+        })
     except Exception as e:
         print(f"生成结构化 JSON 时发生错误: {e}")
         return jsonify({"error": f"服务器内部错误: {e}"}), 500
 
 
+# ----------------------------
+# 接口4：生成动态界面（layout）
+# 使用 JSON 模式，并做归一化
+# ----------------------------
 @app.route("/generate-layout", methods=["POST"])
 def generate_layout_handler():
-    json_data = request.get_json() or {}
-    chat_history = json_data.get("chat_history", "")
-    selected_options = json_data.get("selected_options", {})
-    prompt_hint = json_data.get("prompt_hint", "")
-    prompt_template = json_data.get("prompt", "")
+    data = request.get_json() or {}
+    chat_history = data.get("chat_history", "")
+    selected_options = data.get("selected_options", {})
+    prompt_hint = data.get("prompt_hint", "")
+    prompt_template = data.get("prompt", "")
 
     if not chat_history and not prompt_hint and not prompt_template:
         return jsonify({"error": "请提供 chat_history 或 prompt_hint 以生成界面配置。"}), 400
@@ -396,46 +331,49 @@ def generate_layout_handler():
     else:
         layout_prompt = build_layout_prompt(chat_history, selected_options, prompt_hint)
 
-    print("生成动态界面请求上下文：")
+    print("生成动态界面请求上下文（截断预览）：")
     print(layout_prompt[:1000])
 
     try:
-        print("开始调用 OpenAI 生成动态界面配置...")
-        response = client.responses.create(
-            model="gpt-4.1-mini",
-            input=layout_prompt,
-            response_format={"type": "json_object"},
+        resp, _used_response_format = call_responses_create_json_object(
+            layout_prompt,
             temperature=0.4,
         )
-
-        raw_text = extract_text_from_response(response)
+        raw_text, parsed = extract_json_object_text(resp)
         if raw_text:
-            print(f"模型返回：{raw_text[:800]}")
+            print(f"模型返回（截断）：{raw_text[:800]}")
+        # 用文本优先（更通用），落不到再用 parsed
+        normalized = None
+        if raw_text:
             normalized = normalize_layout_response(raw_text)
-            if normalized:
-                print("动态界面配置生成成功。")
-                return jsonify(normalized)
+        if not normalized and parsed is not None:
+            normalized = normalize_layout_response(json.dumps(parsed, ensure_ascii=False))
+
+        if normalized:
+            print("动态界面配置生成成功。")
+            return jsonify(normalized)
 
         print("模型返回结果无效，使用兜底配置。")
     except Exception as e:
         print(f"生成动态界面失败: {e}")
 
+    # 兜底
     fallback_prompt = prompt_hint if isinstance(prompt_hint, str) and prompt_hint else "Prompt generation failed. Please retry."
     if prompt_template and fallback_prompt == prompt_hint:
         fallback_prompt = "Prompt generation failed. Please retry."
     fallback_layout = json.loads(json.dumps(FALLBACK_LAYOUT_CONFIG))
     fallback_layout["meta"]["sourcePrompt"] = fallback_prompt
-    return (
-        jsonify(
-            {
-                "text_response": fallback_prompt,
-                "layout_config": fallback_layout,
-                "error": "fallback_layout_used",
-            }
-        ),
-        200,
-    )
+    return jsonify({
+        "text_response": fallback_prompt,
+        "layout_config": fallback_layout,
+        "error": "fallback_layout_used",
+    }), 200
 
 
+# ----------------------------
+# 入口
+# ----------------------------
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5001)
+    print(f"[Boot] Using base_url={OPENAI_BASE_URL}, text_model={DEFAULT_TEXT_MODEL}, image_model={DEFAULT_IMAGE_MODEL}")
+    perform_startup_healthcheck()
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5001")))

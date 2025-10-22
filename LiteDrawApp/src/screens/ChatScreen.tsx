@@ -374,10 +374,11 @@ Based on all this information, generate the final, detailed text-to-image prompt
         if (isFirstUserMessage) {
           try {
             // Assuming the entire response.data is the JSON string
-            const parsedData =
-              typeof response.data.text_response === 'string'
-                ? JSON.parse(response.data.text_response)
-                : response.data;
+            const parsedData = response.data.json_object
+              ? response.data.json_object
+              : typeof response.data.text_response === 'string'
+              ? JSON.parse(response.data.text_response)
+              : response.data;
             botResponseText = parsedData.text_response;
             form = parsedData.form;
             setSelectedOptions({});
