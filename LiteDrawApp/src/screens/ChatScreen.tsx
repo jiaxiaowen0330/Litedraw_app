@@ -183,7 +183,7 @@ const ChatScreen = ({ navigation }: any) => {
 
 Analyze the user's request: {USER_PROMPT}
 
-Based on the request, generate a JSON object containing a text response and a form. The text response should be a friendly confirmation and a prompt to fill out the form. The form should consist of 2-4 questions to clarify the most important aspects of the image (e.g., subject, style, color, composition). Each question should have a title and 2-4 options.
+Based on the request, generate a JSON object containing a text response and a form. The text response should be a friendly confirmation and a prompt to fill out the form. The form should consist of 2-4 questions that explore the most important aspects of the image (e.g., subject focus, desired mood, general style direction, storytelling intent). Each question should have a title and 2-4 options that remain high-level categories or exploratory directions—avoid overly specific presets, advanced configuration settings, or numeric values. Keep the form focused on discovery so the follow-up editing interface can handle detailed fine-tuning.
 
 Your entire output must be a single JSON object. Do not include any text outside of this JSON object.
 
@@ -193,16 +193,16 @@ Example JSON output:
   "text_response": "Sounds exciting! To help me create the perfect image of a knight fighting a dragon, please provide a few more details using the form below.",
   "form": [
     {
-      "title": "Style",
-      "options": ["Realistic", "Fantasy Art", "Pixel Art", "Cartoon"]
+      "title": "Style Direction",
+      "options": ["Epic fantasy painting", "Painterly illustration", "Graphic poster", "Comic-style action"]
     },
     {
-      "title": "Dragon's Appearance",
-      "options": ["Red, fire-breathing", "Green, serpentine", "Icy blue, feathered", "Dark, shadowy"]
+      "title": "Duel Focus",
+      "options": ["Knight-led hero shot", "Dragon as dominant figure", "Balanced duel composition", "Wide scene showcasing environment"]
     },
     {
-      "title": "Setting",
-      "options": ["In a dark cave", "On a mountain peak", "In a ruined castle", "In a fiery landscape"]
+      "title": "Mood",
+      "options": ["Triumphant and bold", "Tense and dramatic", "Dark and ominous", "Hopeful dawn atmosphere"]
     }
   ]
 }

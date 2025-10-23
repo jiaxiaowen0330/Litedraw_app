@@ -15,6 +15,37 @@ export const FALLBACK_LAYOUT_CONFIG: DynamicLayoutConfig = {
   },
   sections: [
     {
+      id: 'reference-assets',
+      title: '参考素材',
+      description: '上传或启用与本次创作相关的素材，帮助模型理解风格与主体。',
+      components: [
+        {
+          type: 'media-uploader',
+          id: 'asset-library',
+          title: '素材库',
+          description: '管理品牌素材、风格灵感或场景参考图。',
+          allowMultiple: true,
+          uploadToggleLabel: '启用素材上传',
+          placeholderLabel: '点击或拖拽上传图片',
+          addButtonLabel: '添加更多素材',
+          slots: [
+            {
+              id: 'primary-reference',
+              label: '核心参考',
+              description: '用于锁定主体造型或关键元素。',
+              defaultEnabled: true,
+            },
+            {
+              id: 'style-inspiration',
+              label: '风格灵感',
+              description: '可选，用于补充质感、配色或氛围。',
+              defaultEnabled: false,
+            },
+          ],
+        },
+      ],
+    },
+    {
       id: 'creative-direction',
       title: '创意方向',
       description: '选择画面整体的风格基调与氛围。',
@@ -116,10 +147,10 @@ export const FALLBACK_LAYOUT_CONFIG: DynamicLayoutConfig = {
 const COMPONENT_LIBRARY_PROMPT = `
 Available component types (type field), required properties, and typical use cases:
 - info: Provide id, type="info", optional title, body (main message), optional icon. Best for one-way informational notices, summaries, or contextual guidance that appears at the top of a section.
-- media-uploader: Provide id, title, optional description, optional allowMultiple, slots (array with id, label, optional description/defaultEnabled/defaultUri/removable), and optional uploadToggleLabel/placeholderLabel/addButtonLabel. Use to manage reference assets or placeholder media with clearly labeled slots and default states.
-- chip-group: Provide id, title, options (array with id, label, optional description), optional multiple (default false), optional defaultValue (use option ids). Ideal for discrete single/multi-select tags such as audience segments, goals, or stylistic categories.
-- color-palette: Provide id, title, options (id, label, colors[hex], optional description), optional defaultOptionId. Use when presenting curated color schemes so users can quickly choose a palette.
-- slider-group: Provide id, title, sliders (each with id, label, min, max, optional step/defaultValue). Suited for continuous numeric controls like style balance, intensity, or weighting between two concepts.
+- media-uploader: Provide id, title, optional description, optional allowMultiple, slots (array with id, label, optional description/defaultEnabled/defaultUri/removable), and optional uploadToggleLabel/placeholderLabel/addButtonLabel. Use to manage reference assets or toggle optional materials on/off.
+- chip-group: Provide id, title, options (array with id, label, optional description), optional multiple (default false), optional defaultValue (use option ids). Ideal for discrete single/multi-select tags such as audience focus, subject variants, or stylistic presets.
+- color-palette: Provide id, title, options (id, label, colors[hex], optional description), optional defaultOptionId. Use when presenting curated, scenario-based palette options to guide lighting and mood choices.
+- slider-group: Provide id, title, sliders (each with id, label, min, max, optional step/defaultValue). Suited for continuous numeric controls like stylization strength, lighting intensity, mood balance, or composition weighting.
 - ratio-selector: Provide id, title, options (id, label, width, height), optional defaultOptionId. Use for selecting from a fixed set of aspect ratios or composition presets.
 - toggle-list: Provide id, title, options (id, label, optional description, optional defaultActive). Use when multiple toggles can be enabled/disabled independently, such as optional elements or feature flags.
 - text-area: Provide id, title, optional placeholder/defaultValue/maxLength/autoGrow. Use for free-form copy such as taglines, detailed notes, or prompts.
@@ -129,7 +160,25 @@ Titles, descriptions, and option labels can remain in Chinese to match the produ
 `.trim();
 
 const LAYOUT_INSTRUCTION_PROMPT = `
-You are the interface strategy planner for the LiteDraw app. Design a dynamic editing surface based on the conversation.
+You are the LiteDraw interface strategy planner—a senior product manager who converts high-level creative intent from ChatScreen conversations into a concrete, GUI-based editing experience.
+
+Important distinction:
+- ChatScreen gathers the user's initial idea via chat and lightweight forms focused on exploration.
+- The dynamic editing interface you design must instantly translate that idea into an actionable control panel so the user can iterate without rewriting prompts.
+
+Your mission:
+1. Audit the chat transcript and collected selections as if you are decomposing a product requirement. Identify the essential creative pillars (subject matter, visual storytelling, mood, lighting, composition, stylistic levers, supporting assets).
+2. Produce a polished English prompt (text_response) that captures the full creative intent discovered in step 1.
+3. Craft a DynamicLayoutConfig that feels like a bespoke product spec: pick 3–5 focused sections, wire components from the library to the most meaningful adjustable parameters the user will keep tweaking during image generation, and keep the interface concise, purposeful, and non-redundant with ChatScreen.
+
+Guiding principles:
+- Think in terms of capabilities: map each creative pillar to an intuitive control (slider for intensities, chip-group for categorical choices, ratio-selector for framing, media-uploader for reference assets, etc.).
+- Prefer explicit component defaults over free-form text so users can iterate visually.
+- Keep labels, descriptions, and option text in Chinese to match the product voice.
+- Prioritize parameters that users will fine-tune repeatedly during image iteration (e.g., stylization strength, reference asset toggles, palette variations, lighting/atmosphere, composition refinements).
+- When reference materials are relevant, include a dedicated “参考素材” section powered by a media-uploader component and position it first in the interface.
+- Avoid duplicating ChatScreen inputs; instead, refine or extend them into richer configuration knobs.
+- When helpful, articulate trade-offs (e.g., realism vs. stylization) and expose them as balanced controls.
 
 Context:
 ---
@@ -140,28 +189,24 @@ Collected form selections (JSON):
 {selected_options}
 ---
 
-Tasks:
-1. Summarize the user’s creative goal and produce a fluent English final prompt for a text-to-image model. Cover subject, style, mood, lighting, composition, and other critical cues.
-2. Build a DynamicLayoutConfig that helps the user refine or adjust their idea. Organize 3–5 sections, each containing at least one component that best serves the current scenario.
-
 Output requirements:
 - Return a JSON object with keys text_response and layout_config.
-- text_response: the English image-generation prompt you produce.
+- text_response: the English image-generation prompt synthesizing the creative intent.
 - layout_config: follow the DynamicLayoutConfig schema. meta must include summary (write in Chinese), sourcePrompt (equal to text_response), and optional promptSeed (short English tag).
 - Every section needs id, title, optional description, and a components array.
 - Components must be chosen from the library below with complete fields and sensible defaults.
 
 {component_library}
 
-Example reasoning 1 (analyze before outputting JSON):
+Example product thinking 1 (adapt as needed):
 - User goal: “Space-themed coffee shop poster” highlighting neon lighting and dessert displays.
-- Reasoning: Focus on hero products, lighting mood, palette, and copy. Use media-uploader for key assets, toggle-list for highlights, chip-group for audience/goal, color-palette for neon scheme.
-- Section plan: “Content Highlights,” “Visual Mood,” and “Copywriting,” populated with toggle-list, color-palette, text-area, etc.
+- Product framing: Define audience focus, hero items, palette, and lighting intensity. Use media-uploader for key assets, toggle-list for highlights, chip-group for target vibe, color-palette for neon scheme, slider-group for glow vs. clarity.
+- Section plan: “内容焦点”, “视觉氛围”, “素材管理”.
 
-Example reasoning 2 (adapt the logic as needed):
+Example product thinking 2:
 - User goal: Illustrate a “kids’ science lab classroom” with equipment, bright colors, and safety reminders.
-- Reasoning: Need to manage lab assets, pick classroom style, craft safety copy. Use media-uploader for assets, chip-group for scene details, slider-group to balance playful vs. serious tone.
-- Section plan: “Asset Management,” “Scene Setup,” “Atmosphere Tuning,” pairing media-uploader, chip-group, slider-group respectively.
+- Product framing: Manage lab assets, select classroom style, balance playful vs. educational tone, reinforce safety messaging. Use media-uploader for assets, chip-group for scene emphasis, slider-group for playful/serious blend, toggle-list for safety callouts.
+- Section plan: “道具与素材”, “课堂布置”, “情绪调节”.
 
 Reference layout structure (customize to match the live request):
 {example_layout}
@@ -186,14 +231,16 @@ export const extendPromptWithLayoutInstructions = (
   const extraInstructions = `
 Additional output requirements:
 1. Respond with a JSON object containing "text_response" and "layout_config".
-   - "text_response": the natural, detailed English prompt you would normally output.
-   - "layout_config": follow the DynamicLayoutConfig structure with meta and sections.
+   - "text_response": the polished English prompt that consolidates the user’s creative intent.
+   - "layout_config": a DynamicLayoutConfig that turns the intent into GUI controls.
 2. meta must include summary (keep it in Chinese), sourcePrompt (exactly text_response), and an optional promptSeed (short English phrase).
-3. Sections may only use components from the library below and must satisfy field requirements.
+3. Position the dynamic interface as a refinement workspace distinct from ChatScreen: expose adjustable levers (subject focus, visual style, composition, lighting, color, assets) through intuitive components rather than additional chat copy. Do not re-display or restate the exact options the user already chose on ChatScreen—only surface parameters that remain tunable.
+4. If reference assets are relevant, add a section titled “参考素材” (or equivalent) using the media-uploader component and place it first in layout_config.sections.
+5. Sections may only use components from the library below and must satisfy field requirements.
 ${COMPONENT_LIBRARY_PROMPT}
-4. Whenever the scenario benefits from reference assets, include at least one media-uploader section with clearly labeled slots (when unsure, prefer to provide it).
-5. Create 3–5 sections tailored to the current request, ensuring default values align with option ids.
-6. Output raw JSON only—no additional commentary or Markdown.
+6. Whenever the scenario benefits from reference assets, include at least one media-uploader section with clearly labeled slots and ensure it remains at the top.
+7. Create 3–5 concise sections tailored to the scenario, ensuring default values align with option ids and emphasizing clarity over redundancy.
+8. Output raw JSON only—no additional commentary or Markdown.
 
 Form selections to reference (JSON): ${optionsJson}
 
