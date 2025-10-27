@@ -1,4 +1,3 @@
-import axios from 'axios';
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -138,6 +137,15 @@ const EditScreen = ({ navigation, route }: any) => {
       navigation.navigate('LoadingScreen', {
         destination: 'PreviewScreen',
         duration: 1800,
+        destinationParams: {
+          stableDiffusionPrompt: {
+            positive: DEMO_FINAL_PROMPT,
+            negative: '',
+            raw: DEMO_FINAL_PROMPT,
+          },
+          generationContext: payload,
+          isDemo: true,
+        },
       });
       return;
     }
@@ -146,25 +154,17 @@ const EditScreen = ({ navigation, route }: any) => {
 
     try {
       const promptForLLM = buildStableDiffusionPrompt();
-      const serverUrl = 'http://10.162.249.143:5001/generate-text';
-      const response = await axios.post(serverUrl, { prompt: promptForLLM });
-
-      const stablePrompt = response.data?.text_response;
-      if (!stablePrompt) {
-        throw new Error('Empty prompt returned from LLM');
-      }
-
       navigation.navigate('LoadingScreen', {
-        destination: 'PreviewScreen',
-        duration: 2000,
-        destinationParams: {
-          stableDiffusionPrompt: stablePrompt,
-          generationContext: payload,
+        autoNavigate: false,
+        statusText: '正在整合提示词与图像，请稍候…',
+        pipeline: {
+          promptForLLM,
+          payload,
         },
       });
     } catch (error) {
-      console.error('Failed to generate Stable Diffusion prompt:', error);
-      Alert.alert('Error', '生成 Stable Diffusion 提示词时出现问题，请稍后重试。');
+      console.error('Failed to start generation pipeline:', error);
+      Alert.alert('Error', '无法启动生成流程，请稍后重试。');
     } finally {
       setIsSubmitting(false);
     }

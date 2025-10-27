@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { 
   View, 
   Text, 
@@ -7,7 +7,8 @@ import {
   SafeAreaView, 
   StatusBar,
   Dimensions,
-  Image
+  Image,
+  ScrollView,
 } from 'react-native';
 import GradientBackground from '../components/GradientBackground';
 import GradientButton from '../components/GradientButton';
@@ -15,7 +16,51 @@ import { images } from '../assets/images';
 
 const { width, height } = Dimensions.get('window');
 
-const PreviewScreen = ({ navigation }: any) => {
+interface StableDiffusionPromptPayload {
+  positive: string;
+  negative: string;
+  raw: string;
+}
+
+const normalizePromptPayload = (value: unknown): StableDiffusionPromptPayload => {
+  if (!value) {
+    return { positive: '', negative: '', raw: '' };
+  }
+
+  if (typeof value === 'string') {
+    return { positive: value, negative: '', raw: value };
+  }
+
+  if (typeof value === 'object') {
+    const payload = value as Partial<StableDiffusionPromptPayload>;
+    return {
+      positive: payload.positive ?? payload.raw ?? '',
+      negative: payload.negative ?? '',
+      raw: payload.raw ?? payload.positive ?? '',
+    };
+  }
+
+  return { positive: '', negative: '', raw: '' };
+};
+
+const PreviewScreen = ({ navigation, route }: any) => {
+  const params = route?.params ?? {};
+  const promptData: StableDiffusionPromptPayload = useMemo(
+    () => normalizePromptPayload(params.stableDiffusionPrompt),
+    [params.stableDiffusionPrompt],
+  );
+  const [showPositivePrompt, setShowPositivePrompt] = useState(true);
+  const [showNegativePrompt, setShowNegativePrompt] = useState(false);
+  const [showRawPrompt, setShowRawPrompt] = useState(false);
+  const hasGeneratedImage = Boolean(params.imageBase64);
+  const imageSource = useMemo(
+    () =>
+      hasGeneratedImage
+        ? { uri: `data:image/png;base64,${params.imageBase64}` }
+        : images.examples.previewImage,
+    [hasGeneratedImage, params.imageBase64],
+  );
+  const promptAvailable = Boolean(promptData.positive || promptData.raw);
   
   const handleKuangxuan = () => {
     console.log('框选物体');
@@ -34,7 +79,7 @@ const PreviewScreen = ({ navigation }: any) => {
   };
 
   const handleRegenerate = () => {
-    console.log('重新生成');
+    navigation.goBack();
   };
 
   return (
@@ -53,41 +98,104 @@ const PreviewScreen = ({ navigation }: any) => {
           </TouchableOpacity>
         </View>
 
-        {/* 主要内容区域 */}
         <View style={styles.mainContent}>
-        
-        {/* 生成的图片展示区域 */}
-        <View style={styles.imageContainer}>
-          <View style={styles.imageWithActions}>
-            <View style={styles.generatedImage}>
-              <Image 
-                source={images.examples.previewImage} 
-                style={styles.mainImage}
-                resizeMode="contain"
-              />
-            </View>
-            
-            {/* 底部功能按钮 - 紧贴图片下方靠右 */}
-            <View style={styles.bottomActions}>
-              <TouchableOpacity onPress={handleKuangxuan}>
-                <Image source={images.icons.kuangxuan} style={styles.actionIcon} />
-              </TouchableOpacity>
-              
-              <TouchableOpacity onPress={handleTuodong}>
-                <Image source={images.icons.tuodong} style={styles.actionIcon} />
-              </TouchableOpacity>
-              
-              <TouchableOpacity onPress={handleLayers}>
-                <Image source={images.icons.layer} style={styles.actionIcon} />
-              </TouchableOpacity>
-              
-              <TouchableOpacity onPress={handleEdit}>
-                <Image source={images.icons.edit} style={styles.actionIcon} />
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.imageSection}>
+              <View style={styles.generatedImage}>
+                <Image
+                  source={imageSource}
+                  style={styles.mainImage}
+                  resizeMode="contain"
+                />
+              </View>
+              {!hasGeneratedImage ? (
+                <Text style={styles.placeholderHint}>
+                  当前展示为示例图片，完成配置后即可生成专属效果图。
+                </Text>
+              ) : null}
 
+              <View style={styles.bottomActions}>
+                <TouchableOpacity onPress={handleKuangxuan}>
+                  <Image source={images.icons.kuangxuan} style={styles.actionIcon} />
+                </TouchableOpacity>
+
+                <TouchableOpacity onPress={handleTuodong}>
+                  <Image source={images.icons.tuodong} style={styles.actionIcon} />
+                </TouchableOpacity>
+
+                <TouchableOpacity onPress={handleLayers}>
+                  <Image source={images.icons.layer} style={styles.actionIcon} />
+                </TouchableOpacity>
+
+                <TouchableOpacity onPress={handleEdit}>
+                  <Image source={images.icons.edit} style={styles.actionIcon} />
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {promptAvailable ? (
+              <View style={styles.promptSection}>
+                <Text style={styles.sectionHeading}>生成提示词</Text>
+
+                <View style={styles.promptCard}>
+                  <TouchableOpacity
+                    onPress={() => setShowPositivePrompt(prev => !prev)}
+                    style={styles.promptHeader}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.promptTitle}>正向提示词</Text>
+                    <Text style={styles.promptToggle}>
+                      {showPositivePrompt ? '收起' : '展开'}
+                    </Text>
+                  </TouchableOpacity>
+                  {showPositivePrompt ? (
+                    <Text style={styles.promptBody}>
+                      {promptData.positive || '暂无正向提示词'}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {promptData.negative ? (
+                  <View style={styles.promptCard}>
+                    <TouchableOpacity
+                      onPress={() => setShowNegativePrompt(prev => !prev)}
+                      style={styles.promptHeader}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.promptTitle}>负向提示词</Text>
+                      <Text style={styles.promptToggle}>
+                        {showNegativePrompt ? '收起' : '展开'}
+                      </Text>
+                    </TouchableOpacity>
+                    {showNegativePrompt ? (
+                      <Text style={styles.promptBody}>{promptData.negative}</Text>
+                    ) : null}
+                  </View>
+                ) : null}
+
+                {promptData.raw && promptData.raw !== promptData.positive ? (
+                  <View style={styles.promptCard}>
+                    <TouchableOpacity
+                      onPress={() => setShowRawPrompt(prev => !prev)}
+                      style={styles.promptHeader}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.promptTitle}>完整生成输出</Text>
+                      <Text style={styles.promptToggle}>
+                        {showRawPrompt ? '收起' : '展开'}
+                      </Text>
+                    </TouchableOpacity>
+                    {showRawPrompt ? (
+                      <Text style={styles.promptBody}>{promptData.raw}</Text>
+                    ) : null}
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+          </ScrollView>
         </View>
 
         {/* 底部重新生成按钮 */}
@@ -138,10 +246,12 @@ const styles = StyleSheet.create({
   mainContent: {
     flex: 1,
     paddingHorizontal: 16,
+    paddingBottom: 16,
   },
-  imageContainer: {
-    flex: 1,
-    justifyContent: 'center',
+  scrollContent: {
+    paddingBottom: 32,
+  },
+  imageSection: {
     alignItems: 'center',
     marginTop: 20,
   },
@@ -150,14 +260,17 @@ const styles = StyleSheet.create({
     height: height * 0.5,
     borderRadius: 16,
     overflow: 'hidden',
-    backgroundColor: 'transparent',
+    backgroundColor: '#F1F1F5',
   },
   mainImage: {
     width: '100%',
     height: '100%',
   },
-  imageWithActions: {
-    alignItems: 'center',
+  placeholderHint: {
+    marginTop: 12,
+    textAlign: 'center',
+    fontSize: 13,
+    color: '#666',
   },
   bottomActions: {
     flexDirection: 'row',
@@ -171,6 +284,44 @@ const styles = StyleSheet.create({
   actionIcon: {
     width: 32,
     height: 32,
+  },
+  promptSection: {
+    marginTop: 32,
+  },
+  sectionHeading: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#000',
+    marginBottom: 12,
+  },
+  promptCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#ECECEC',
+  },
+  promptHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  promptTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#111',
+  },
+  promptToggle: {
+    fontSize: 12,
+    color: '#6F6F6F',
+  },
+  promptBody: {
+    fontSize: 13,
+    color: '#333',
+    lineHeight: 20,
   },
   bottomButtonContainer: {
     paddingHorizontal: 16,

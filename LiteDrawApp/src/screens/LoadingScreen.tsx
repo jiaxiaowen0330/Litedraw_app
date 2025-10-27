@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { 
   View, 
   Text, 
@@ -6,11 +6,50 @@ import {
   SafeAreaView, 
   StatusBar,
   Animated,
-  Dimensions
+  Dimensions,
+  Alert,
 } from 'react-native';
+import axios from 'axios';
 import GradientBackground from '../components/GradientBackground';
 
 const { width, height } = Dimensions.get('window');
+const LIVE_SERVER_BASE_URL = 'http://10.162.249.143:5001';
+
+interface GenerationPipelineParams {
+  promptForLLM: string;
+  payload: {
+    mode: string;
+    generatedPrompt?: string;
+    uiState: Record<string, any>;
+    layoutMeta?: Record<string, any>;
+    selectedOptionsFromChat?: Record<string, string[]>;
+    chatHistory?: string;
+  };
+}
+
+interface StableDiffusionPrompts {
+  positive: string;
+  negative: string;
+  raw: string;
+}
+
+const parseStableDiffusionPrompts = (text: string): StableDiffusionPrompts => {
+  if (!text || typeof text !== 'string') {
+    return { positive: '', negative: '', raw: '' };
+  }
+
+  const positiveMatch = text.match(/Positive Prompt:\s*([\s\S]*?)(?:Negative Prompt:|$)/i);
+  const negativeMatch = text.match(/Negative Prompt:\s*([\s\S]*)/i);
+
+  const positive = (positiveMatch?.[1] ?? text).trim();
+  const negative = (negativeMatch?.[1] ?? '').trim();
+
+  return {
+    positive,
+    negative,
+    raw: text.trim(),
+  };
+};
 
 const LoadingScreen = ({ navigation, route }: any) => {
   const params = route?.params ?? {};
@@ -18,6 +57,11 @@ const LoadingScreen = ({ navigation, route }: any) => {
   const duration = typeof params.duration === 'number' ? params.duration : 5000;
   const destinationParams = params.destinationParams;
   const autoNavigate = params.autoNavigate ?? true;
+  const pipeline: GenerationPipelineParams | undefined = params.pipeline;
+
+  const [statusText, setStatusText] = useState<string>(
+    params.statusText ?? '正在生成您的创意内容',
+  );
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const scaleAnim = useRef(new Animated.Value(0.8)).current;
@@ -25,6 +69,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
   const dotAnim2 = useRef(new Animated.Value(0)).current;
   const dotAnim3 = useRef(new Animated.Value(0)).current;
   const progressAnim = useRef(new Animated.Value(0)).current;
+  const hasTriggeredPipeline = useRef(false);
 
   useEffect(() => {
     // 启动动画序列
@@ -41,6 +86,71 @@ const LoadingScreen = ({ navigation, route }: any) => {
 
     return () => clearTimeout(timer);
   }, [autoNavigate, destination, destinationParams, duration, navigation]);
+
+  useEffect(() => {
+    if (!pipeline || hasTriggeredPipeline.current) {
+      return;
+    }
+    hasTriggeredPipeline.current = true;
+
+    const runPipeline = async () => {
+      try {
+        setStatusText('正在整合创意意图，生成专业提示词…');
+        const textResponse = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-text`, {
+          prompt: pipeline.promptForLLM,
+        });
+
+        const stablePrompt: string | undefined = textResponse.data?.text_response;
+        if (!stablePrompt) {
+          throw new Error('模型未返回有效的提示词。');
+        }
+
+        const prompts = parseStableDiffusionPrompts(stablePrompt);
+        if (!prompts.positive) {
+          throw new Error('无法从模型输出中识别正向提示词。');
+        }
+
+        setStatusText('正在调用文生图接口，生成预览图像…');
+        const imageResponse = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-image`, {
+          prompt: prompts.positive,
+        });
+
+        const imageBase64: string | undefined = imageResponse.data?.image_base64;
+        if (!imageBase64) {
+          const apiError: string | undefined = imageResponse.data?.error;
+          throw new Error(apiError || '文生图接口未返回图像数据。');
+        }
+
+        setStatusText('生成完成，正在打开预览…');
+        navigation.replace('PreviewScreen', {
+          stableDiffusionPrompt: prompts,
+          imageBase64,
+          generationContext: pipeline.payload,
+        });
+      } catch (error: unknown) {
+        console.error('Generation pipeline failed:', error);
+        let message = '生成过程中出现未知错误，请稍后重试。';
+        if (axios.isAxiosError(error)) {
+          message =
+            (error.response?.data?.error as string | undefined) ??
+            error.message ??
+            message;
+        } else if (error instanceof Error && error.message) {
+          message = error.message;
+        }
+
+        setStatusText('生成失败，请返回编辑页重试。');
+        Alert.alert('生成失败', message, [
+          {
+            text: '返回编辑页',
+            onPress: () => navigation.goBack(),
+          },
+        ]);
+      }
+    };
+
+    runPipeline();
+  }, [navigation, pipeline]);
 
   const startAnimations = (totalDuration: number) => {
     const safeTotalDuration = Math.max(totalDuration, 2500);
@@ -135,7 +245,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
 
           {/* 加载文字 */}
           <Text style={styles.loadingTitle}>LiteDraw AI</Text>
-          <Text style={styles.loadingSubtitle}>正在生成您的创意内容</Text>
+          <Text style={styles.loadingSubtitle}>{statusText}</Text>
 
           {/* 动态点点 */}
           <View style={styles.dotsContainer}>
@@ -180,7 +290,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
                 ]}
               />
             </View>
-            <Text style={styles.progressText}>准备中...</Text>
+            <Text style={styles.progressText}>{statusText}</Text>
           </View>
 
           {/* 底部装饰 */}
