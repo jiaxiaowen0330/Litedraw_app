@@ -368,7 +368,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
 
       if (response.data) {
         let botResponseText = 'Sorry, I had trouble understanding that.';
-        let form = undefined;
+        let form;
 
         // If we expect a form, try to parse it
         if (isFirstUserMessage) {

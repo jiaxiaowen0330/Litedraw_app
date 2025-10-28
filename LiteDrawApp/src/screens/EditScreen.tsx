@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useCallback } from 'react';
+import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -16,7 +16,8 @@ import DynamicRenderer from '../components/dynamic/DynamicRenderer';
 import { images } from '../assets/images';
 import { useAppConfig } from '../context/AppConfigContext';
 import { DEMO_LAYOUT_CONFIG, DEMO_FINAL_PROMPT } from '../demo/demoData';
-import { DynamicLayoutConfig } from '../types/editLayout';
+import { DynamicLayoutConfig, MediaUploaderSlotState } from '../types/editLayout';
+import { usePreviewStore } from '../store/usePreviewStore';
 
 interface EditScreenRouteParams {
   layoutConfig?: DynamicLayoutConfig;
@@ -42,8 +43,15 @@ const EditScreen = ({ navigation, route }: any) => {
     (demoMode ? DEMO_FINAL_PROMPT : '');
 
   const chatHistory = params.chatHistory;
-  const selectedOptionsFromChat = params.selectedOptions ?? {};
+  const selectedOptionsFromChat = useMemo(
+    () => params.selectedOptions ?? {},
+    [params.selectedOptions],
+  );
   const mode = params.mode ?? (demoMode ? 'demo' : 'live');
+
+  const setLayoutConfigInStore = usePreviewStore(state => state.setLayoutConfig);
+  const syncUiStateWithStore = usePreviewStore(state => state.syncUiState);
+  const setGenerationContextInStore = usePreviewStore(state => state.setGenerationContext);
 
   const [showPrompt, setShowPrompt] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -51,10 +59,26 @@ const EditScreen = ({ navigation, route }: any) => {
     () => initializeState(layoutConfig),
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const hasSyncedUiToStoreRef = useRef(false);
 
   useEffect(() => {
     setComponentState(initializeState(layoutConfig));
   }, [layoutConfig]);
+
+  useEffect(() => {
+    setLayoutConfigInStore(layoutConfig);
+  }, [layoutConfig, setLayoutConfigInStore]);
+
+  useEffect(() => {
+    if (!layoutConfig) {
+      return;
+    }
+    const source = hasSyncedUiToStoreRef.current ? 'form' : 'initial';
+    syncUiStateWithStore(componentState, { source });
+    if (!hasSyncedUiToStoreRef.current) {
+      hasSyncedUiToStoreRef.current = true;
+    }
+  }, [componentState, layoutConfig, syncUiStateWithStore]);
 
   const handleComponentChange = useCallback((componentId: string, value: any) => {
     setComponentState(prev => ({
@@ -130,6 +154,7 @@ const EditScreen = ({ navigation, route }: any) => {
 
   const handleGenerate = async () => {
     const payload = compilePayload();
+    setGenerationContextInStore(payload);
 
     if (mode === 'demo') {
       console.log('Demo submission payload', payload);
@@ -286,6 +311,7 @@ const EditScreen = ({ navigation, route }: any) => {
 
 const initializeState = (config: DynamicLayoutConfig): Record<string, any> => {
   const initialState: Record<string, any> = {};
+  const { bindings } = usePreviewStore.getState();
 
   config.sections.forEach(section => {
     section.components.forEach(component => {
@@ -321,19 +347,81 @@ const initializeState = (config: DynamicLayoutConfig): Record<string, any> => {
           break;
         }
         case 'text-area': {
+          const bindingKey = component.id;
+          const binding = bindings[bindingKey];
+          if (binding) {
+            const override = binding.canvasValue ?? binding.lastSyncedValue;
+            if (typeof override === 'string') {
+              initialState[component.id] = override;
+              break;
+            }
+          }
           initialState[component.id] = component.defaultValue ?? '';
           break;
         }
         case 'media-uploader': {
-          const slots =
-            component.slots?.map(slot => ({
-              id: slot.id,
-              label: slot.label,
-              enabled: slot.defaultEnabled ?? true,
-              uri: slot.defaultUri ?? null,
-              custom: false,
-            })) ?? [];
-          initialState[component.id] = slots;
+          const slotBindings = Object.values(bindings).filter(
+            binding => binding.componentId === component.id,
+          );
+
+          if (slotBindings.length > 0) {
+            const slotMap = new Map<string, MediaUploaderSlotState>();
+            slotBindings.forEach(binding => {
+              if (!binding.slotId) {
+                return;
+              }
+              const override = (binding.canvasValue ??
+                binding.lastSyncedValue) as MediaUploaderSlotState | undefined;
+              if (override) {
+                slotMap.set(binding.slotId, {
+                  ...override,
+                  id: override.id ?? binding.slotId,
+                  label: override.label ?? binding.label ?? binding.slotId,
+                });
+              }
+            });
+
+            const orderedSlots: MediaUploaderSlotState[] = [];
+            component.slots?.forEach(slot => {
+              const override = slotMap.get(slot.id);
+              if (override) {
+                orderedSlots.push(override);
+              } else {
+                orderedSlots.push({
+                  id: slot.id,
+                  label: slot.label,
+                  enabled: slot.defaultEnabled ?? true,
+                  uri: slot.defaultUri ?? null,
+                  custom: false,
+                });
+              }
+              slotMap.delete(slot.id);
+            });
+
+            if (slotMap.size > 0) {
+              slotMap.forEach(remaining => {
+                orderedSlots.push({
+                  id: remaining.id,
+                  label: remaining.label,
+                  enabled: remaining.enabled ?? true,
+                  uri: remaining.uri ?? null,
+                  custom: remaining.custom ?? true,
+                });
+              });
+            }
+
+            initialState[component.id] = orderedSlots;
+          } else {
+            const slots =
+              component.slots?.map(slot => ({
+                id: slot.id,
+                label: slot.label,
+                enabled: slot.defaultEnabled ?? true,
+                uri: slot.defaultUri ?? null,
+                custom: false,
+              })) ?? [];
+            initialState[component.id] = slots;
+          }
           break;
         }
         default:

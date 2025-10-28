@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { 
   View, 
   Text, 
@@ -6,13 +6,12 @@ import {
   SafeAreaView, 
   StatusBar,
   Animated,
-  Dimensions,
   Alert,
 } from 'react-native';
 import axios from 'axios';
 import GradientBackground from '../components/GradientBackground';
+import { usePreviewStore } from '../store/usePreviewStore';
 
-const { width, height } = Dimensions.get('window');
 const LIVE_SERVER_BASE_URL = 'http://10.162.249.143:5001';
 
 interface GenerationPipelineParams {
@@ -71,6 +70,75 @@ const LoadingScreen = ({ navigation, route }: any) => {
   const progressAnim = useRef(new Animated.Value(0)).current;
   const hasTriggeredPipeline = useRef(false);
 
+  const startAnimations = useCallback(
+    (totalDuration: number) => {
+      const safeTotalDuration = Math.max(totalDuration, 2500);
+      Animated.parallel([
+        Animated.timing(fadeAnim, {
+          toValue: 1,
+          duration: 800,
+          useNativeDriver: true,
+        }),
+        Animated.timing(scaleAnim, {
+          toValue: 1,
+          duration: 800,
+          useNativeDriver: true,
+        }),
+      ]).start();
+
+      const dotAnimation = () => {
+        Animated.sequence([
+          Animated.timing(dotAnim1, {
+            toValue: 1,
+            duration: 300,
+            useNativeDriver: true,
+          }),
+          Animated.timing(dotAnim2, {
+            toValue: 1,
+            duration: 300,
+            useNativeDriver: true,
+          }),
+          Animated.timing(dotAnim3, {
+            toValue: 1,
+            duration: 300,
+            useNativeDriver: true,
+          }),
+          Animated.parallel([
+            Animated.timing(dotAnim1, {
+              toValue: 0,
+              duration: 300,
+              useNativeDriver: true,
+            }),
+            Animated.timing(dotAnim2, {
+              toValue: 0,
+              duration: 300,
+              useNativeDriver: true,
+            }),
+            Animated.timing(dotAnim3, {
+              toValue: 0,
+              duration: 300,
+              useNativeDriver: true,
+            }),
+          ]),
+        ]).start(() => dotAnimation());
+      };
+
+      setTimeout(dotAnimation, 1000);
+
+      const animationDelay = 1500;
+      const progressDuration = Math.max(safeTotalDuration - animationDelay, 1000);
+
+      setTimeout(() => {
+        Animated.timing(progressAnim, {
+          toValue: 1,
+          duration: progressDuration,
+          useNativeDriver: false,
+        }).start();
+      }, 1500);
+    },
+    [dotAnim1, dotAnim2, dotAnim3, fadeAnim, progressAnim, scaleAnim],
+  );
+
   useEffect(() => {
     // 启动动画序列
     const animationDuration = autoNavigate ? duration : 6000;
@@ -85,7 +153,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
     }, duration);
 
     return () => clearTimeout(timer);
-  }, [autoNavigate, destination, destinationParams, duration, navigation]);
+  }, [autoNavigate, destination, destinationParams, duration, navigation, startAnimations]);
 
   useEffect(() => {
     if (!pipeline || hasTriggeredPipeline.current) {
@@ -121,6 +189,15 @@ const LoadingScreen = ({ navigation, route }: any) => {
           throw new Error(apiError || '文生图接口未返回图像数据。');
         }
 
+        const previewStore = usePreviewStore.getState();
+        previewStore.setPrompts(prompts);
+        if (pipeline?.payload?.uiState) {
+          previewStore.syncUiState(pipeline.payload.uiState, { source: 'generation' });
+        }
+        previewStore.setGenerationContext(pipeline?.payload);
+        previewStore.setBaseImage(imageBase64);
+        previewStore.markBindingsSynced(undefined, { timestamp: Date.now() });
+
         setStatusText('生成完成，正在打开预览…');
         navigation.replace('PreviewScreen', {
           stableDiffusionPrompt: prompts,
@@ -151,77 +228,6 @@ const LoadingScreen = ({ navigation, route }: any) => {
 
     runPipeline();
   }, [navigation, pipeline]);
-
-  const startAnimations = (totalDuration: number) => {
-    const safeTotalDuration = Math.max(totalDuration, 2500);
-    // 主容器淡入和缩放
-    Animated.parallel([
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 800,
-        useNativeDriver: true,
-      }),
-      Animated.timing(scaleAnim, {
-        toValue: 1,
-        duration: 800,
-        useNativeDriver: true,
-      }),
-    ]).start();
-
-
-    // 点点动画
-    const dotAnimation = () => {
-      Animated.sequence([
-        Animated.timing(dotAnim1, {
-          toValue: 1,
-          duration: 300,
-          useNativeDriver: true,
-        }),
-        Animated.timing(dotAnim2, {
-          toValue: 1,
-          duration: 300,
-          useNativeDriver: true,
-        }),
-        Animated.timing(dotAnim3, {
-          toValue: 1,
-          duration: 300,
-          useNativeDriver: true,
-        }),
-        Animated.parallel([
-          Animated.timing(dotAnim1, {
-            toValue: 0,
-            duration: 300,
-            useNativeDriver: true,
-          }),
-          Animated.timing(dotAnim2, {
-            toValue: 0,
-            duration: 300,
-            useNativeDriver: true,
-          }),
-          Animated.timing(dotAnim3, {
-            toValue: 0,
-            duration: 300,
-            useNativeDriver: true,
-          }),
-        ]),
-      ]).start(() => dotAnimation());
-    };
-
-    setTimeout(dotAnimation, 1000);
-
-    // 进度条动画 - 根据总时长调整
-    const animationDelay = 1500;
-    const progressDuration = Math.max(safeTotalDuration - animationDelay, 1000);
-    
-    setTimeout(() => {
-      Animated.timing(progressAnim, {
-        toValue: 1,
-        duration: progressDuration,
-        useNativeDriver: false,
-      }).start();
-    }, 1500);
-  };
-
 
   const progressWidth = progressAnim.interpolate({
     inputRange: [0, 1],
