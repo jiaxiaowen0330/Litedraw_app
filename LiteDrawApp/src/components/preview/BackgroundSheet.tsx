@@ -9,6 +9,9 @@ interface BackgroundSheetProps {
   onClose: () => void;
   onChange: (nextBackground: Partial<PreviewBackgroundSettings>) => void;
   onReset: () => void;
+  onPickImage: () => void;
+  onUseGenerated?: () => void;
+  canUseGenerated?: boolean;
 }
 
 const BackgroundSheet: React.FC<BackgroundSheetProps> = ({
@@ -17,6 +20,9 @@ const BackgroundSheet: React.FC<BackgroundSheetProps> = ({
   onClose,
   onChange,
   onReset,
+  onPickImage,
+  onUseGenerated,
+  canUseGenerated = false,
 }) => {
   const [opacity, setOpacity] = useState(background.opacity);
 
@@ -42,6 +48,20 @@ const BackgroundSheet: React.FC<BackgroundSheetProps> = ({
           <TouchableOpacity onPress={onClose}>
             <Text style={styles.closeText}>完成</Text>
           </TouchableOpacity>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>背景素材</Text>
+          <View style={styles.assetRow}>
+            <TouchableOpacity style={styles.assetButton} onPress={onPickImage}>
+              <Text style={styles.assetButtonText}>从相册选择</Text>
+            </TouchableOpacity>
+            {canUseGenerated && onUseGenerated ? (
+              <TouchableOpacity style={styles.assetButton} onPress={onUseGenerated}>
+                <Text style={styles.assetButtonText}>使用生成图片</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         </View>
 
         <View style={styles.section}>
@@ -150,6 +170,21 @@ const styles = StyleSheet.create({
   modeRow: {
     flexDirection: 'row',
     gap: 12,
+  },
+  assetRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  assetButton: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: '#EEECFF',
+    alignItems: 'center',
+  },
+  assetButtonText: {
+    fontSize: 13,
+    color: '#4C41C3',
   },
   modeButton: {
     flex: 1,

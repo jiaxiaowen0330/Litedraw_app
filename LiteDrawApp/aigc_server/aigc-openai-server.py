@@ -24,9 +24,9 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 if not OPENAI_API_KEY:
     raise ValueError("OPENAI_API_KEY 环境变量未设置！")
 
-# OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1"
-# 兼容你原始代码：优先使用传入构造的 base_url（如果你硬编码了 openrouter，可把上一行改回 openrouter）
-OPENAI_BASE_URL = "https://openrouter.ai/api/v1"  # 如果你坚持使用 OpenRouter，打开这行并注释上一行
+OPENAI_BASE_URL =  "https://openrouter.ai/api/v1"
+# 使用 OpenRouter（支持通过 chat/completions + modalities 生成图片）：
+# export OPENAI_BASE_URL="https://openrouter.ai/api/v1"
 
 # OpenRouter 兼容：自动带上 Referer / X-Title（建议在环境变量中配置）
 default_headers = {}
@@ -48,9 +48,15 @@ def _with_provider_prefix(model: str) -> str:
     return model
 
 # 文本与结构化的默认模型（可通过环境变量覆盖）
-DEFAULT_TEXT_MODEL = _with_provider_prefix(os.getenv("OPENAI_TEXT_MODEL", "gpt-4.1-mini"))
-# 图片默认模型（OpenAI 官方为 gpt-image-1；在 OpenRouter 上也通常是 openai/gpt-image-1）
-DEFAULT_IMAGE_MODEL = _with_provider_prefix(os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1"))
+DEFAULT_TEXT_MODEL = _with_provider_prefix(os.getenv("OPENAI_TEXT_MODEL", "gpt-4o-mini"))
+
+# 图片默认模型：根据是否使用 OpenRouter 自动选择
+if "openrouter.ai" in OPENAI_BASE_URL:
+    # OpenRouter 支持图像生成的模型
+    DEFAULT_IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "google/gemini-2.5-flash-image-preview")
+else:
+    # OpenAI 官方使用 dall-e-3 或 dall-e-2
+    DEFAULT_IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "dall-e-3")
 
 client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL, default_headers=default_headers)
 
@@ -194,23 +200,79 @@ def generate_image_handler():
     print(f"收到图片生成请求，prompt: {prompt}")
 
     try:
-        print("开始调用图片模型...")
-        # 优先使用 OpenAI 的 images.generate；OpenRouter 也可代理 openai/gpt-image-1
-        resp = client.images.generate(
-            model=DEFAULT_IMAGE_MODEL,
-            prompt=prompt,
-        )
-        if getattr(resp, "data", None):
-            img0 = resp.data[0]
-            base64_image = getattr(img0, "b64_json", None)
-            if base64_image:
-                print("图片生成成功，以 Base64 返回。")
-                return jsonify({"prompt": prompt, "image_base64": base64_image})
-        return jsonify({"error": "API 返回结果中未找到图片"}), 502
+        # 判断是否使用 OpenRouter
+        is_openrouter = "openrouter.ai" in OPENAI_BASE_URL
+        
+        if is_openrouter:
+            # OpenRouter 方式：使用 chat/completions + modalities
+            print("使用 OpenRouter 方式生成图片...")
+            response = client.chat.completions.create(
+                model=DEFAULT_IMAGE_MODEL,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": prompt
+                    }
+                ],
+                extra_body={
+                    "modalities": ["image", "text"]
+                }
+            )
+            
+            # 解析 OpenRouter 响应
+            if response.choices and len(response.choices) > 0:
+                message = response.choices[0].message
+                
+                # 检查是否有 images 字段（OpenRouter 格式）
+                if hasattr(message, 'images') and message.images:
+                    for image in message.images:
+                        if hasattr(image, 'image_url') and image.image_url:
+                            url = image.image_url.url
+                            # 提取 base64 数据
+                            if url.startswith('data:image/'):
+                                # 格式: data:image/png;base64,<base64_data>
+                                base64_data = url.split(',', 1)[1] if ',' in url else url
+                                print("图片生成成功（OpenRouter），以 Base64 返回。")
+                                return jsonify({"prompt": prompt, "image_base64": base64_data})
+                
+                # 检查 content 中是否包含图片信息
+                if hasattr(message, 'content') and message.content:
+                    # 某些情况下，图片数据可能在 content 中
+                    print(f"OpenRouter 返回内容: {str(message.content)[:200]}")
+                
+                return jsonify({"error": "OpenRouter 返回结果中未找到图片数据"}), 502
+            
+            return jsonify({"error": "OpenRouter 未返回有效响应"}), 502
+        
+        else:
+            # OpenAI 官方 API 方式：使用 images.generate
+            print("使用 OpenAI 官方方式生成图片...")
+            resp = client.images.generate(
+                model=DEFAULT_IMAGE_MODEL,
+                prompt=prompt,
+                n=1,
+                size="1024x1024",
+                response_format="b64_json",
+            )
+            if getattr(resp, "data", None):
+                img0 = resp.data[0]
+                base64_image = getattr(img0, "b64_json", None)
+                if base64_image:
+                    print("图片生成成功（OpenAI），以 Base64 返回。")
+                    return jsonify({"prompt": prompt, "image_base64": base64_image})
+            return jsonify({"error": "API 返回结果中未找到图片"}), 502
+            
     except Exception as e:
         print(f"图片生成时发生错误: {e}")
-        # 某些网关不支持 images 接口；给出指引
-        hint = "目标网关可能不支持 images 端点。若使用 OpenRouter，请确认模型支持或切换到官方 OpenAI 基础域。"
+        import traceback
+        traceback.print_exc()
+        
+        hint = ""
+        if "openrouter.ai" in OPENAI_BASE_URL:
+            hint = "OpenRouter 图片生成需要支持 'image' 输出模式的模型，如 google/gemini-2.5-flash-image-preview"
+        else:
+            hint = "OpenAI 官方 API 需要使用 dall-e-2 或 dall-e-3 模型"
+        
         return jsonify({"error": f"服务器内部错误: {e}", "hint": hint}), 500
 
 

@@ -82,6 +82,14 @@ export interface PreviewBackgroundSettings {
   opacity: number;
   blurRadius: number;
   binding?: PreviewBinding;
+  metadata?: {
+    fileName?: string;
+    width?: number;
+    height?: number;
+    mimeType?: string;
+    source?: 'generated' | 'device' | 'default';
+    timestamp?: number;
+  };
   crop?: {
     x: number;
     y: number;

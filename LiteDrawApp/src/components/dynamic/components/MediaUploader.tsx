@@ -3,17 +3,18 @@ import {
   View,
   Text,
   TouchableOpacity,
-  Alert,
   StyleSheet,
   ScrollView,
   Image,
   Switch,
+  Alert,
 } from 'react-native';
 import { images } from '../../../assets/images';
 import {
   MediaUploaderConfig,
   MediaUploaderSlotState,
 } from '../../../types/editLayout';
+import { pickImageFromLibrary } from '../../../utils/imagePicker';
 
 interface MediaUploaderProps {
   config: MediaUploaderConfig;
@@ -85,7 +86,9 @@ const MediaUploader: React.FC<MediaUploaderProps> = ({
         original.label !== slot.label ||
         original.enabled !== slot.enabled ||
         (original.uri ?? null) !== (slot.uri ?? null) ||
-        !!original.custom !== !!slot.custom
+        !!original.custom !== !!slot.custom ||
+        JSON.stringify(original.metadata ?? {}) !==
+          JSON.stringify(slot.metadata ?? {})
       );
     });
 
@@ -108,10 +111,36 @@ const MediaUploader: React.FC<MediaUploaderProps> = ({
     onChange(updated);
   };
 
-  const handleUpload = (slotId: string) => {
-    const slot = slots.find(item => item.id === slotId);
-    const label = slot?.label ?? '素材';
-    Alert.alert('功能开发中', `“${label}”的素材上传功能即将开放。`);
+  const handleUpload = async (slotId: string) => {
+    const image = await pickImageFromLibrary({
+      includeBase64: false,
+      quality: 0.9,
+    });
+
+    if (!image) {
+      return;
+    }
+
+    const updated = slots.map(slot =>
+      slot.id === slotId
+        ? {
+            ...slot,
+            enabled: true,
+            uri: image.uri,
+            custom: true,
+            metadata: {
+              fileName: image.fileName,
+              width: image.width,
+              height: image.height,
+              mimeType: image.type,
+              source: 'device',
+              timestamp: Date.now(),
+            },
+          }
+        : slot,
+    );
+
+    onChange(updated);
   };
 
   const handleOpenSettings = (slotId: string) => {
@@ -196,9 +225,13 @@ const MediaUploader: React.FC<MediaUploaderProps> = ({
                 {slot.uri ? (
                   <Image source={{ uri: slot.uri }} style={styles.thumbnailImage} />
                 ) : slotConfig?.placeholderImage ? (
-                  <Image source={slotConfig.placeholderImage} style={styles.thumbnailImage} />
+                  <Image
+                    source={slotConfig.placeholderImage}
+                    style={styles.thumbnailImage}
+                  />
                 ) : (
                   <View style={styles.placeholder}>
+                    <Image source={images.icons.upload} style={styles.placeholderIcon} />
                     <Text style={styles.placeholderLabel}>{slot.label}</Text>
                     <Text style={styles.placeholderHint}>{placeholderLabel}</Text>
                   </View>
@@ -318,6 +351,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   } as any,
+  placeholderIcon: {
+    width: 24,
+    height: 24,
+    tintColor: '#5746D6',
+  },
   placeholderLabel: {
     fontSize: 14,
     color: '#312F56',

@@ -34,6 +34,7 @@ import {
   loadPreviewSnapshot,
   savePreviewSnapshot,
 } from '../utils/previewPersistence';
+import { pickImageFromLibrary } from '../utils/imagePicker';
 
 const buildDataUri = (base64?: string | null) =>
   base64 ? `data:image/png;base64,${base64}` : undefined;
@@ -117,6 +118,7 @@ const PreviewScreen = ({ navigation, route }: any) => {
     state => state.toggleLayerVisibility,
   );
   const removeLayer = usePreviewStore(state => state.removeLayer);
+  const recordChange = usePreviewStore(state => state.recordChange);
 
   const baseImageUri = useMemo(
     () => buildDataUri(baseImageBase64),
@@ -344,6 +346,7 @@ const PreviewScreen = ({ navigation, route }: any) => {
   }, []);
 
   const handleBackgroundReset = useCallback(() => {
+    const timestamp = Date.now();
     setBackgroundInStore({
       mode: 'solid',
       color: '#FFFFFF',
@@ -351,7 +354,13 @@ const PreviewScreen = ({ navigation, route }: any) => {
       opacity: 1,
       blurRadius: 0,
     });
-  }, [baseImageBase64, routeImageUri, setBackgroundInStore]);
+    recordChange({
+      layerId: 'background',
+      timestamp,
+      reason: 'content',
+      summary: '恢复默认背景',
+    });
+  }, [baseImageBase64, recordChange, routeImageUri, setBackgroundInStore]);
 
   const handleBackgroundChange = useCallback(
     (next: Partial<typeof background>) => {
@@ -359,6 +368,61 @@ const PreviewScreen = ({ navigation, route }: any) => {
     },
     [setBackgroundInStore],
   );
+
+  const handleBackgroundPick = useCallback(async () => {
+    const image = await pickImageFromLibrary({
+      includeBase64: false,
+      quality: 0.9,
+    });
+    if (!image?.uri) {
+      return;
+    }
+    const timestamp = Date.now();
+    setBackgroundInStore({
+      mode: 'image',
+      imageUri: image.uri,
+      opacity: 1,
+      fitMode: background.fitMode,
+      metadata: {
+        fileName: image.fileName,
+        width: image.width,
+        height: image.height,
+        mimeType: image.type,
+        source: 'device',
+        timestamp,
+      },
+    });
+    recordChange({
+      layerId: 'background',
+      timestamp,
+      reason: 'content',
+      summary: '更新为本地背景图',
+    });
+  }, [background.fitMode, recordChange, setBackgroundInStore]);
+
+  const handleUseGeneratedBackground = useCallback(() => {
+    const candidateUri = baseImageUri ?? routeImageUri;
+    if (!candidateUri) {
+      return;
+    }
+    const timestamp = Date.now();
+    setBackgroundInStore({
+      mode: 'image',
+      imageUri: candidateUri,
+      opacity: 1,
+      fitMode: background.fitMode ?? 'contain',
+      metadata: {
+        source: 'generated',
+        timestamp,
+      },
+    });
+    recordChange({
+      layerId: 'background',
+      timestamp,
+      reason: 'content',
+      summary: '应用最新生成背景',
+    });
+  }, [background.fitMode, baseImageUri, recordChange, routeImageUri, setBackgroundInStore]);
 
   const performanceLabel =
     performanceMode === 'lite' ? '简化模式' : '完整模式';
@@ -439,6 +503,9 @@ const PreviewScreen = ({ navigation, route }: any) => {
         onClose={() => setBackgroundSheetVisible(false)}
         onChange={handleBackgroundChange}
         onReset={handleBackgroundReset}
+        onPickImage={handleBackgroundPick}
+        onUseGenerated={handleUseGeneratedBackground}
+        canUseGenerated={Boolean(baseImageUri ?? routeImageUri)}
       />
 
       <Modal

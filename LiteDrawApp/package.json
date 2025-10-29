@@ -21,6 +21,7 @@
     "react-native": "0.80.1",
     "react-native-gesture-handler": "^2.27.1",
     "react-native-gifted-chat": "^2.8.1",
+    "react-native-image-picker": "^7.2.3",
     "react-native-safe-area-context": "^5.5.2",
     "react-native-screens": "^4.12.0",
     "react-native-svg": "^15.12.0",

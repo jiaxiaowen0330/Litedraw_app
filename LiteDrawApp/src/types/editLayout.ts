@@ -119,6 +119,14 @@ export interface MediaUploaderSlotState {
   enabled: boolean;
   uri?: string | null;
   custom?: boolean;
+  metadata?: {
+    fileName?: string;
+    width?: number;
+    height?: number;
+    mimeType?: string;
+    source?: 'device' | 'default' | 'generated';
+    timestamp?: number;
+  };
 }
 
 export interface MediaUploaderConfig extends BaseComponentConfig {
