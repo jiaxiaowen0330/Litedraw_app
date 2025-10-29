@@ -25,8 +25,6 @@ import {
 } from '../demo/demoData';
 import { DynamicLayoutConfig } from '../types/editLayout';
 import {
-  extendPromptWithLayoutInstructions,
-  buildLayoutPrompt,
   normalizeLayoutResponse,
   createFallbackLayoutResult,
 } from '../utils/layoutGeneration';
@@ -39,56 +37,6 @@ interface LayoutGenerationResult {
   usedFallback: boolean;
   infoMessage?: string;
 }
-
-const buildJsonEndpointPrompt = (
-  promptTemplate: string,
-  chatHistory: string,
-  selectedOptions: Record<string, string[]>,
-) => {
-  if (promptTemplate && promptTemplate.trim().length > 0) {
-    return extendPromptWithLayoutInstructions(promptTemplate, selectedOptions);
-  }
-  return buildLayoutPrompt(chatHistory, selectedOptions);
-};
-
-const requestLayoutViaJsonEndpoint = async (
-  promptTemplate: string,
-  chatHistory: string,
-  selectedOptions: Record<string, string[]>,
-  infoMessage?: string,
-): Promise<LayoutGenerationResult> => {
-  const layoutPrompt = buildJsonEndpointPrompt(promptTemplate, chatHistory, selectedOptions);
-  const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-json`, {
-    prompt: layoutPrompt,
-  });
-
-  const rawPayload = response.data?.text_response;
-  if (typeof rawPayload !== 'string') {
-    throw new Error('后端 /generate-json 返回数据格式不正确。');
-  }
-
-  let parsedPayload: any;
-  try {
-    parsedPayload = JSON.parse(rawPayload);
-  } catch (parseError) {
-    console.error('解析 /generate-json 返回内容失败:', parseError);
-    throw new Error('解析 /generate-json 结果失败。');
-  }
-
-  const normalized = normalizeLayoutResponse(parsedPayload);
-  if (!normalized) {
-    throw new Error('模型返回的布局数据不完整。');
-  }
-
-  return {
-    textResponse: normalized.textResponse,
-    layoutConfig: normalized.layoutConfig,
-    usedFallback: true,
-    infoMessage:
-      infoMessage ??
-      '后端缺少 /generate-layout 接口，已通过 /generate-json 生成界面配置。',
-  };
-};
 
 const requestLayoutFromPrimaryEndpoint = async (
   promptTemplate: string,
@@ -134,23 +82,17 @@ const fetchLayoutConfiguration = async (
       return primaryResult;
     }
 
-    return await requestLayoutViaJsonEndpoint(
-      promptTemplate,
-      chatHistory,
-      selectedOptions,
-      '后端返回数据不完整，已通过 /generate-json 重新生成界面配置。',
-    );
+    // 后端返回数据不完整，使用本地兜底
+    console.warn('后端返回数据不完整，使用本地兜底配置');
+    return buildLocalFallbackResult('后端返回数据不完整，已使用本地兜底配置。');
   } catch (error: any) {
+    // 调用失败，使用本地兜底
     if (axios.isAxiosError(error)) {
       const fallbackMessage = `调用 /generate-layout 失败${
         error.response?.status ? `（HTTP ${error.response.status}）` : ''
-      }，已通过 /generate-json 重试。`;
-      return await requestLayoutViaJsonEndpoint(
-        promptTemplate,
-        chatHistory,
-        selectedOptions,
-        fallbackMessage,
-      );
+      }，已使用本地兜底配置。`;
+      console.warn(fallbackMessage, error);
+      return buildLocalFallbackResult(fallbackMessage);
     }
     throw error;
   }
