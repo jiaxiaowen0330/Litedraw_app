@@ -31,35 +31,58 @@ const LayerDrawer: React.FC<LayerDrawerProps> = ({
   onReplace,
 }) => {
   const renderLayerItem = useCallback(
-    ({ item }: { item: PreviewLayer }) => (
-      <View style={styles.layerItem}>
-        <TouchableOpacity onPress={() => onSelect(item.id)} style={styles.layerMeta}>
-          <View style={[styles.layerBadge, item.hidden && styles.layerBadgeHidden]}>
-            <Text style={styles.layerBadgeText}>{item.type === 'image' ? '图' : '文'}</Text>
+    ({ item }: { item: PreviewLayer }) => {
+      // 获取图层来源信息
+      const generatedBy = item.metadata?.generatedBy;
+      const generationMethod = item.metadata?.generationMethod;
+      const layerType = item.metadata?.layerType;
+      
+      // 构建来源标签文本
+      let sourceLabel = '';
+      if (generatedBy === 'ai') {
+        if (generationMethod === 'layered') {
+          const typeLabel = layerType === 'background' ? '背景' : 
+                           layerType === 'subject' ? '主体' : 
+                           layerType === 'decoration' ? '装饰' : '';
+          sourceLabel = `AI 分层 ${typeLabel}`.trim();
+        } else {
+          sourceLabel = 'AI 生成';
+        }
+      }
+
+      return (
+        <View style={styles.layerItem}>
+          <TouchableOpacity onPress={() => onSelect(item.id)} style={styles.layerMeta}>
+            <View style={[styles.layerBadge, item.hidden && styles.layerBadgeHidden]}>
+              <Text style={styles.layerBadgeText}>{item.type === 'image' ? '图' : '文'}</Text>
+            </View>
+            <View style={styles.layerInfo}>
+              <Text style={styles.layerName}>{item.name}</Text>
+              {sourceLabel ? (
+                <Text style={styles.layerSourceLabel}>✨ {sourceLabel}</Text>
+              ) : null}
+              {item.binding?.label ? (
+                <Text style={styles.layerBindingLabel}>{item.binding.label}</Text>
+              ) : null}
+            </View>
+          </TouchableOpacity>
+          <View style={styles.layerActions}>
+            <TouchableOpacity onPress={() => onToggleVisibility(item.id)} style={styles.actionButton}>
+              <Text style={styles.actionText}>{item.hidden ? '显示' : '隐藏'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => onToggleLock(item.id)} style={styles.actionButton}>
+              <Text style={styles.actionText}>{item.locked ? '解锁' : '锁定'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => onReplace(item)} style={styles.actionButton}>
+              <Text style={styles.actionText}>替换</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => onDelete(item.id)} style={styles.deleteButton}>
+              <Text style={styles.deleteText}>删除</Text>
+            </TouchableOpacity>
           </View>
-          <View>
-            <Text style={styles.layerName}>{item.name}</Text>
-            {item.binding?.label ? (
-              <Text style={styles.layerBindingLabel}>{item.binding.label}</Text>
-            ) : null}
-          </View>
-        </TouchableOpacity>
-        <View style={styles.layerActions}>
-          <TouchableOpacity onPress={() => onToggleVisibility(item.id)} style={styles.actionButton}>
-            <Text style={styles.actionText}>{item.hidden ? '显示' : '隐藏'}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => onToggleLock(item.id)} style={styles.actionButton}>
-            <Text style={styles.actionText}>{item.locked ? '解锁' : '锁定'}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => onReplace(item)} style={styles.actionButton}>
-            <Text style={styles.actionText}>替换</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => onDelete(item.id)} style={styles.deleteButton}>
-            <Text style={styles.deleteText}>删除</Text>
-          </TouchableOpacity>
         </View>
-      </View>
-    ),
+      );
+    },
     [onDelete, onReplace, onSelect, onToggleLock, onToggleVisibility],
   );
   const renderSeparator = useCallback(() => <View style={styles.separator} />, []);
@@ -142,10 +165,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#5A45DD',
   },
+  layerInfo: {
+    flex: 1,
+  },
   layerName: {
     fontSize: 15,
     fontWeight: '600',
     color: '#1A1A1F',
+  },
+  layerSourceLabel: {
+    fontSize: 11,
+    color: '#8B7FFF',
+    marginTop: 2,
+    fontWeight: '500',
   },
   layerBindingLabel: {
     fontSize: 12,

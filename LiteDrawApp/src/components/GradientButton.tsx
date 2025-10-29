@@ -43,11 +43,6 @@ const GradientButton: React.FC<GradientButtonProps> = ({
 const styles = StyleSheet.create({
   button: {
     borderRadius: 18,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2.88,
-    elevation: 3,
     overflow: 'hidden',
   },
   buttonDisabled: {

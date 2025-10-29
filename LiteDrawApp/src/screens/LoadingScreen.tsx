@@ -7,10 +7,19 @@ import {
   StatusBar,
   Animated,
   Alert,
+  Dimensions,
 } from 'react-native';
 import axios from 'axios';
 import GradientBackground from '../components/GradientBackground';
 import { usePreviewStore } from '../store/usePreviewStore';
+import { 
+  LayerGenerationPlan, 
+  LayerGenerationTask,
+  createLayerFromPlan,
+  parseAspectRatio,
+  sortLayersByOrder,
+} from '../utils/layerGeneration';
+import { PreviewImageLayer } from '../types/preview';
 
 const LIVE_SERVER_BASE_URL = 'http://10.162.249.143:5001';
 
@@ -57,10 +66,13 @@ const LoadingScreen = ({ navigation, route }: any) => {
   const destinationParams = params.destinationParams;
   const autoNavigate = params.autoNavigate ?? true;
   const pipeline: GenerationPipelineParams | undefined = params.pipeline;
+  const layerPlan: LayerGenerationPlan | undefined = params.layerPlan;
+  const originalPayload = params.originalPayload;
 
   const [statusText, setStatusText] = useState<string>(
     params.statusText ?? '正在生成您的创意内容',
   );
+  const [progress, setProgress] = useState<number>(0);
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const scaleAnim = useRef(new Animated.Value(0.8)).current;
@@ -228,6 +240,253 @@ const LoadingScreen = ({ navigation, route }: any) => {
 
     runPipeline();
   }, [navigation, pipeline]);
+
+  // 新增：处理分层生成流程
+  useEffect(() => {
+    if (!layerPlan || hasTriggeredPipeline.current) {
+      return;
+    }
+    hasTriggeredPipeline.current = true;
+
+    const runLayeredGeneration = async () => {
+      try {
+        console.log('\n🎨 开始分层生成流程');
+        console.log(`预计生成 ${layerPlan.estimated_layers} 个图层`);
+        console.log('原始 payload:', JSON.stringify(originalPayload, null, 2));
+
+        // 获取画布尺寸
+        const screenWidth = Dimensions.get('window').width;
+        
+        // 安全获取画幅比例
+        let aspectRatio = '3:4'; // 默认值
+        if (originalPayload && originalPayload.uiState && originalPayload.uiState.aspect_ratio) {
+          aspectRatio = originalPayload.uiState.aspect_ratio;
+        }
+        
+        const aspectRatioValue = parseAspectRatio(aspectRatio);
+        const canvasWidth = screenWidth;
+        const canvasHeight = canvasWidth * aspectRatioValue;
+
+        console.log(`画布尺寸: ${canvasWidth}x${canvasHeight} (${aspectRatio})`);
+
+        // 按顺序排序图层任务
+        const sortedTasks = sortLayersByOrder(layerPlan.layer_plan.filter(task => task.enabled));
+        const totalLayers = sortedTasks.length;
+
+        const generatedLayers: PreviewImageLayer[] = [];
+        let backgroundImageUri: string | null = null;
+
+        // 逐个生成图层
+        for (let i = 0; i < totalLayers; i++) {
+          const task = sortedTasks[i];
+          const progressPercent = Math.round(((i + 1) / totalLayers) * 100);
+
+          setStatusText(`正在生成 ${task.layer_name}... (${i + 1}/${totalLayers})`);
+          setProgress((i + 1) / totalLayers);
+
+          console.log(`\n[${i + 1}/${totalLayers}] 生成图层: ${task.layer_name}`);
+          console.log(`  类型: ${task.layer_type}`);
+          console.log(`  位置: (${task.placement.x}, ${task.placement.y})`);
+          console.log(`  提示词: ${task.prompt.substring(0, 80)}...`);
+
+          // 更新进度动画
+          Animated.timing(progressAnim, {
+            toValue: (i + 1) / totalLayers,
+            duration: 300,
+            useNativeDriver: false,
+          }).start();
+
+          try {
+            // 根据图层类型设置不同的生成尺寸
+            let imageSize = '512x512'; // 默认：小尺寸（主体、装饰层）
+            
+            if (task.layer_type === 'background') {
+              // 背景层：使用画幅比例对应的尺寸
+              if (aspectRatio === '3:4') {
+                imageSize = '768x1024';
+              } else if (aspectRatio === '16:9') {
+                imageSize = '1024x576';
+              } else if (aspectRatio === '1:1') {
+                imageSize = '1024x1024';
+              } else {
+                imageSize = '768x1024'; // 默认竖版
+              }
+            } else {
+              // 主体层和装饰层：统一使用 512x512 小尺寸
+              imageSize = '512x512';
+            }
+            
+            console.log(`  图层尺寸: ${imageSize}`);
+            
+            // 调用基础生图接口
+            const imageResponse = await axios.post(
+              `${LIVE_SERVER_BASE_URL}/generate-image`,
+              {
+                prompt: task.prompt,
+                image_size: imageSize,  // 使用计算出的尺寸
+              },
+              {
+                timeout: 90000, // 90 秒超时
+              }
+            );
+
+            const imageBase64: string | undefined = imageResponse.data?.image_base64;
+            if (!imageBase64) {
+              throw new Error(`图层 ${task.layer_name} 生成失败：未返回图像数据`);
+            }
+
+            console.log(`  ✅ 生成成功，base64 长度: ${imageBase64.length}`);
+
+            // 转换为完整的 data URI 格式
+            const imageDataUri = imageBase64.startsWith('data:')
+              ? imageBase64
+              : `data:image/png;base64,${imageBase64}`;
+
+            console.log(`  📸 Data URI 前缀: ${imageDataUri.substring(0, 50)}...`);
+
+            // 创建图层对象
+            const layer = createLayerFromPlan(
+              task,
+              imageDataUri,  // 使用完整的 data URI
+              canvasWidth,
+              canvasHeight
+            );
+
+            generatedLayers.push(layer);
+
+            // 如果是背景层，保存用于设置背景
+            if (task.layer_type === 'background') {
+              backgroundImageUri = imageDataUri;  // 使用完整的 data URI
+            }
+
+          } catch (error: any) {
+            console.error(`  ❌ 图层 ${task.layer_name} 生成失败:`, error.message);
+            console.error('  错误详情:', error);
+            
+            // 注意：不弹出 Alert，避免阻塞流程
+            console.warn(`跳过图层 ${task.layer_name}，继续生成下一个图层`);
+          }
+        }
+
+        if (generatedLayers.length === 0) {
+          throw new Error('所有图层生成失败，请重试。');
+        }
+
+        console.log(`\n✅ 分层生成完成，共生成 ${generatedLayers.length} 个图层`);
+        
+        // 打印每个图层的详细信息
+        generatedLayers.forEach((layer, index) => {
+          console.log(`\n图层 ${index + 1}:`);
+          console.log(`  ID: ${layer.id}`);
+          console.log(`  名称: ${layer.name}`);
+          console.log(`  类型: ${layer.metadata?.layerType}`);
+          console.log(`  URI 长度: ${layer.uri?.length || 0} 字符`);
+          console.log(`  位置: (${layer.transform.x}, ${layer.transform.y})`);
+          console.log(`  缩放: ${layer.transform.scale}`);
+          console.log(`  zIndex: ${layer.zIndex}`);
+        });
+
+        // 更新 PreviewStore
+        const previewStore = usePreviewStore.getState();
+
+        // 设置背景
+        if (backgroundImageUri) {
+          console.log(`\n📸 设置背景图片，URI 长度: ${backgroundImageUri.length} 字符`);
+          console.log(`   URI 前缀: ${backgroundImageUri.substring(0, 50)}...`);
+          
+          previewStore.setBackground({
+            mode: 'image',
+            imageUri: backgroundImageUri,
+            color: '#FFFFFF',
+            fitMode: 'cover',
+            opacity: 1.0,
+            blurRadius: 0,
+            metadata: {
+              source: 'generated',
+              timestamp: Date.now(),
+            },
+          });
+          console.log('✅ 背景层已设置');
+        } else {
+          console.warn('⚠️ 没有背景图片 URI！');
+        }
+
+        // 设置其他图层（非背景层）
+        const nonBackgroundLayers = generatedLayers.filter(
+          layer => layer.metadata?.layerType !== 'background'
+        );
+        
+        console.log(`\n🎨 准备添加 ${nonBackgroundLayers.length} 个非背景图层`);
+        
+        if (nonBackgroundLayers.length > 0) {
+          nonBackgroundLayers.forEach((layer, index) => {
+            console.log(`  图层 ${index + 1}: ${layer.name} (${layer.metadata?.layerType})`);
+          });
+          
+          // 直接更新 Zustand store 的 layers 数组
+          usePreviewStore.setState({ layers: nonBackgroundLayers });
+          console.log(`✅ 已添加 ${nonBackgroundLayers.length} 个图层到 Store`);
+          
+          // 验证是否保存成功
+          const currentLayers = usePreviewStore.getState().layers;
+          console.log(`\n🔍 验证 Store 中的图层数量: ${currentLayers.length}`);
+        } else {
+          console.warn('⚠️ 没有非背景图层！');
+        }
+
+        // 保存生成上下文
+        if (originalPayload) {
+          previewStore.setGenerationContext(originalPayload);
+        }
+
+        // 设置提示词（使用第一个主体层的提示词）
+        const mainSubject = sortedTasks.find(t => t.layer_type === 'subject');
+        if (mainSubject) {
+          previewStore.setPrompts({
+            positive: mainSubject.prompt,
+            negative: '',
+            raw: mainSubject.prompt,
+          });
+        }
+
+        setStatusText('生成完成，正在打开预览...');
+
+        // 导航到 PreviewScreen
+        console.log('\n🚀 准备导航到 PreviewScreen...');
+        console.log(`   传递参数: layerCount=${generatedLayers.length}, generationMethod=layered`);
+        
+        setTimeout(() => {
+          console.log('📍 执行导航到 PreviewScreen');
+          navigation.replace('PreviewScreen', {
+            layerCount: generatedLayers.length,
+            generationMethod: 'layered',
+            generationContext: originalPayload,
+            skipSnapshot: true,  // ← 关键：告诉 PreviewScreen 不要加载快照
+          });
+        }, 500);
+
+      } catch (error: any) {
+        console.error('分层生成流程失败:', error);
+
+        let message = '分层生成过程中出现错误，请稍后重试。';
+        if (axios.isAxiosError(error)) {
+          message = error.response?.data?.error || error.message || message;
+        } else if (error instanceof Error && error.message) {
+          message = error.message;
+        }
+
+        setStatusText('生成失败，请返回编辑页重试。');
+        Alert.alert('分层生成失败', message, [
+          {
+            text: '返回编辑页',
+            onPress: () => navigation.goBack(),
+          },
+        ]);
+      }
+    };
+
+    runLayeredGeneration();
+  }, [navigation, layerPlan, originalPayload, progressAnim]);
 
   const progressWidth = progressAnim.interpolate({
     inputRange: [0, 1],

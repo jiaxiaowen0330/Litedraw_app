@@ -10,6 +10,7 @@ import {
   Image,
   Alert,
 } from 'react-native';
+import axios from 'axios';
 import GradientBackground from '../components/GradientBackground';
 import GradientButton from '../components/GradientButton';
 import DynamicRenderer from '../components/dynamic/DynamicRenderer';
@@ -18,6 +19,10 @@ import { useAppConfig } from '../context/AppConfigContext';
 import { DEMO_LAYOUT_CONFIG, DEMO_FINAL_PROMPT } from '../demo/demoData';
 import { DynamicLayoutConfig, MediaUploaderSlotState } from '../types/editLayout';
 import { usePreviewStore } from '../store/usePreviewStore';
+import { LayerGenerationPlan } from '../utils/layerGeneration';
+
+// 服务器配置
+const LIVE_SERVER_BASE_URL = 'http://10.162.249.143:5001';
 
 interface EditScreenRouteParams {
   layoutConfig?: DynamicLayoutConfig;
@@ -178,18 +183,59 @@ const EditScreen = ({ navigation, route }: any) => {
     setIsSubmitting(true);
 
     try {
-      const promptForLLM = buildStableDiffusionPrompt();
+      // 准备分层分析请求数据
+      const analysisPayload = {
+        chat_history: chatHistory || '',
+        selected_options: selectedOptionsFromChat,
+        ui_state: payload.uiState || {},
+      };
+
+      console.log('📊 正在请求图层分析...');
+      console.log('分析参数:', analysisPayload);
+
+      // 调用分层分析接口
+      const response = await axios.post<LayerGenerationPlan>(
+        `${LIVE_SERVER_BASE_URL}/analyze-layer-plan`,
+        analysisPayload,
+        {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: 60000, // 60 秒超时
+        }
+      );
+
+      const layerPlan = response.data;
+
+      console.log('✅ 图层分析完成');
+      console.log(`预计生成 ${layerPlan.estimated_layers} 个图层`);
+      console.log(`预计耗时 ${layerPlan.estimated_time_seconds} 秒`);
+
+      // 导航到 LoadingScreen，传递图层计划
       navigation.navigate('LoadingScreen', {
         autoNavigate: false,
-        statusText: '正在整合提示词与图像，请稍候…',
-        pipeline: {
-          promptForLLM,
-          payload,
-        },
+        statusText: '正在分析图层计划...',
+        layerPlan: layerPlan,
+        originalPayload: payload,
       });
-    } catch (error) {
-      console.error('Failed to start generation pipeline:', error);
-      Alert.alert('Error', '无法启动生成流程，请稍后重试。');
+
+    } catch (error: any) {
+      console.error('图层分析失败:', error);
+      
+      let errorMessage = '无法分析图层计划，请稍后重试。';
+      
+      if (axios.isAxiosError(error)) {
+        if (error.code === 'ECONNABORTED') {
+          errorMessage = '请求超时，请检查网络连接后重试。';
+        } else if (error.response) {
+          errorMessage = `服务器错误 (${error.response.status}): ${
+            error.response.data?.error || error.response.statusText
+          }`;
+        } else if (error.request) {
+          errorMessage = '无法连接到服务器，请检查网络或服务器状态。';
+        }
+      }
+      
+      Alert.alert('生成失败', errorMessage);
+      
     } finally {
       setIsSubmitting(false);
     }

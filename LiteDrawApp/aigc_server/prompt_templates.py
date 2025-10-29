@@ -618,6 +618,214 @@ def normalize_layout_response(raw_text: str):
         return None
 
 
+# ============================================================================
+# 分层生成相关提示词 (Layered Generation Prompts)
+# ============================================================================
+
+LAYER_PLACEMENT_GUIDE = """
+## 图层摆放规则 (Layer Placement Rules)
+
+### 坐标系统 (Coordinate System)
+- x, y 使用相对坐标（0-1 范围）
+- (0.5, 0.5) 表示画布中心
+- (0, 0) 是左上角，(1, 1) 是右下角
+
+### 常见位置 (Common Positions)
+- 居中 (Center): x=0.5, y=0.5
+- 左上 (Top-Left): x=0.2, y=0.2
+- 右下 (Bottom-Right): x=0.8, y=0.8
+- 顶部居中 (Top-Center): x=0.5, y=0.2
+- 底部居中 (Bottom-Center): x=0.5, y=0.8
+
+### 构图原则 (Composition Principles)
+
+#### 1. 黄金分割 (Golden Ratio)
+黄金比例点：0.382 和 0.618
+
+视觉焦点建议位置：
+- 左焦点 (Left Focus): x=0.382, y=0.5
+- 右焦点 (Right Focus): x=0.618, y=0.5
+- 上焦点 (Top Focus): x=0.5, y=0.382
+- 下焦点 (Bottom Focus): x=0.5, y=0.618
+
+#### 2. 三分法 (Rule of Thirds)
+画面分为 3x3 网格，交叉点为视觉兴趣点：
+- 左上 (Top-Left): (0.33, 0.33)
+- 右上 (Top-Right): (0.67, 0.33)
+- 左下 (Bottom-Left): (0.33, 0.67)
+- 右下 (Bottom-Right): (0.67, 0.67)
+
+#### 3. 视觉层次 (Visual Hierarchy)
+- 前景 (Foreground): y > 0.6
+- 中景 (Middle-ground): 0.3 < y < 0.6
+- 背景 (Background): y < 0.3
+
+### 元素类型与位置建议 (Element Type Recommendations)
+
+#### 人物主体 (Human Subject)
+- 位置: 居中或黄金分割点
+- 建议: x=0.5, y=0.45（略高于中心，更自然）
+- scale: 0.6 - 0.8
+
+#### 产品/物品 (Product/Object)
+- 位置: 前景或视觉焦点
+- 建议: x=0.3-0.7, y=0.6-0.8（前景位置）
+- scale: 0.3 - 0.5
+
+#### 装饰元素 (Decoration)
+- 位置: 边角或背景
+- 建议: x=0.1-0.2 或 0.8-0.9, y=0.1-0.3
+- scale: 0.2 - 0.4
+- opacity: 0.6 - 0.8（半透明）
+
+#### 文字/标题 (Text/Title)
+- 位置: 顶部或底部
+- 建议: x=0.5, y=0.15（顶部）或 y=0.85（底部）
+- scale: 0.4 - 0.6
+
+### 避免重叠 (Avoid Overlap)
+- 主体元素之间保持至少 0.15 的距离
+- 检查条件：|x1 - x2| > 0.15 或 |y1 - y2| > 0.15
+
+### 输出示例 (Output Example)
+```json
+{
+  "layer_plan": [
+    {
+      "layer_id": "background",
+      "layer_type": "background",
+      "layer_name": "背景层",
+      "prompt": "...",
+      "order": 0,
+      "enabled": true,
+      "placement": {
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1.0,
+        "opacity": 1.0
+      }
+    },
+    {
+      "layer_id": "main_subject",
+      "layer_type": "subject",
+      "layer_name": "主体",
+      "prompt": "...",
+      "order": 2,
+      "enabled": true,
+      "placement": {
+        "x": 0.5,
+        "y": 0.45,
+        "scale": 0.7,
+        "opacity": 1.0
+      },
+      "composition_note": "主体居中偏上，符合视觉习惯"
+    }
+  ]
+}
+```
+"""
+
+LAYER_ANALYSIS_SYSTEM_PROMPT = """
+你是一个专业的视觉设计助手，擅长将用户的创意意图转化为分层的图像生成计划。
+
+你的任务是：
+1. 分析用户的聊天历史和选择的参数
+2. 识别出需要独立生成的视觉元素（通常 2-4 个）
+3. 为每个元素生成精确的英文提示词（Stable Diffusion prompt）
+4. 规划合理的图层顺序和摆放位置
+
+图层类型 (Layer Types)：
+- background: 背景层，通常是纯色、渐变或简单背景（必须包含，order=0）
+- subject: 主体层，核心视觉元素（人物、物品等），通常需要透明背景
+- decoration: 装饰层，辅助视觉效果（烟雾、光效、装饰图案等）
+
+输出 JSON 格式（严格遵守）：
+{
+  "layer_plan": [
+    {
+      "layer_id": "唯一标识符（英文，小写，下划线分隔）",
+      "layer_type": "background | subject | decoration",
+      "layer_name": "图层名称（中文，简短）",
+      "prompt": "英文生成提示词（详细描述视觉特征）",
+      "order": 渲染顺序（数字，0 最底层）,
+      "enabled": true,
+      "placement": {
+        "x": 0.5,  // 相对位置 0-1
+        "y": 0.5,
+        "scale": 1.0,
+        "opacity": 1.0
+      },
+      "generation_params": {
+        "needs_transparent_bg": false,  // 是否需要透明背景
+        "aspect_ratio": "1:1"
+      },
+      "composition_note": "摆放原因说明（可选）"
+    }
+  ],
+  "estimated_layers": 图层总数,
+  "suggestions": {
+    "color_harmony": "配色建议",
+    "composition": "构图建议"
+  }
+}
+
+关键规则：
+1. background 层必须包含且只有一个，order 必须为 0
+2. subject 层是核心元素，通常需要透明背景（needs_transparent_bg: true）
+3. decoration 层用于氛围效果，opacity 通常 < 1.0（半透明）
+4. 提示词必须是英文，详细描述视觉特征、风格、色调
+5. placement 坐标使用相对位置（0-1 范围），遵循黄金分割或三分法
+6. 确保主体元素之间不重叠（距离 > 0.15）
+7. 图层总数通常为 2-4 个（背景 + 1-3 个主体/装饰）
+"""
+
+def build_layer_analysis_prompt(chat_history: str, selected_options: dict, ui_state: dict) -> str:
+    """
+    构建分层分析提示词
+    
+    Args:
+        chat_history: 对话历史
+        selected_options: 用户在 ChatScreen 选择的参数
+        ui_state: EditScreen 的 UI 状态（包含各组件的值）
+    
+    Returns:
+        完整的分层分析提示词
+    """
+    prompt = f"""
+{LAYER_PLACEMENT_GUIDE}
+
+请分析以下用户意图，生成分层图像计划。
+
+## 对话历史 (Chat History)
+{chat_history}
+
+## 用户选择的参数 (Selected Options)
+{json.dumps(selected_options, ensure_ascii=False, indent=2)}
+
+## UI 状态 (UI State)
+{json.dumps(ui_state, ensure_ascii=False, indent=2)}
+
+## 分析要求 (Requirements)
+1. 识别核心视觉元素（2-4 个）
+2. 为每个元素生成独立的图层配置
+3. 背景层必须包含（layer_type: "background", order: 0）
+4. 主体元素需要设置 needs_transparent_bg: true（未来用于抠图）
+5. 合理安排图层顺序：background(0) < decoration(1) < subject(2-3)
+6. 使用黄金分割或三分法确定摆放位置
+7. 确保元素之间不重叠
+
+## 示例输出 (Example)
+茶艺表演海报应输出：
+- background: 水墨渐变背景 (0.5, 0.5, scale=1.0)
+- decoration: 茶烟氤氲 (0.5, 0.3, scale=0.6, opacity=0.6)
+- subject: 茶师表演 (0.5, 0.45, scale=0.7)
+- subject: 精美茶具 (0.33, 0.67, scale=0.35)
+
+请输出 JSON 格式的图层计划。
+"""
+    return prompt
+
+
 __all__ = [
     "FALLBACK_LAYOUT_CONFIG",
     "COMPONENT_LIBRARY_PROMPT",
@@ -625,4 +833,7 @@ __all__ = [
     "extend_prompt_with_layout_instructions",
     "build_layout_prompt",
     "normalize_layout_response",
+    "LAYER_ANALYSIS_SYSTEM_PROMPT",
+    "LAYER_PLACEMENT_GUIDE",
+    "build_layer_analysis_prompt",
 ]

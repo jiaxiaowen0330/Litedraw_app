@@ -97,6 +97,14 @@ const PreviewScreen = ({ navigation, route }: any) => {
     ),
   );
 
+  // 调试日志：查看图层数据
+  useEffect(() => {
+    console.log('🎨 PreviewScreen 渲染');
+    console.log('图层数量:', layers.length);
+    console.log('图层详情:', JSON.stringify(layers, null, 2));
+    console.log('背景:', JSON.stringify(background, null, 2));
+  }, [layers, background]);
+
   const setPromptsInStore = usePreviewStore(state => state.setPrompts);
   const setGenerationContextInStore = usePreviewStore(
     state => state.setGenerationContext,
@@ -135,20 +143,30 @@ const PreviewScreen = ({ navigation, route }: any) => {
   );
 
   useEffect(() => {
-    if (params.imageBase64) {
+    // 如果有 imageBase64 或明确要求跳过快照，则不加载快照
+    if (params.imageBase64 || params.skipSnapshot) {
+      console.log('🚫 跳过快照加载', {
+        hasImageBase64: !!params.imageBase64,
+        skipSnapshot: params.skipSnapshot,
+      });
       return;
     }
+    
+    console.log('📂 加载本地快照...');
     let mounted = true;
     (async () => {
       const snapshot = await loadPreviewSnapshot();
       if (snapshot && mounted) {
+        console.log('✅ 快照加载成功，恢复数据');
         usePreviewStore.getState().hydrateFromSnapshot(snapshot);
+      } else {
+        console.log('⚠️ 没有找到本地快照');
       }
     })();
     return () => {
       mounted = false;
     };
-  }, [params.imageBase64]);
+  }, [params.imageBase64, params.skipSnapshot]);
 
   useEffect(() => {
     if (
@@ -174,7 +192,12 @@ const PreviewScreen = ({ navigation, route }: any) => {
 
   useEffect(() => {
     const candidateUri = baseImageUri ?? routeImageUri;
-    if (!background.imageUri && candidateUri) {
+    if (!candidateUri) {
+      return;
+    }
+
+    // 如果没有背景图片，或者新生成的图片与当前背景不同，则更新背景
+    if (!background.imageUri || background.imageUri !== candidateUri) {
       setBackgroundInStore({
         mode: 'image',
         imageUri: candidateUri,

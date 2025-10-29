@@ -17,6 +17,8 @@ from prompt_templates import (
     build_layout_prompt,
     extend_prompt_with_layout_instructions,
     normalize_layout_response,
+    LAYER_ANALYSIS_SYSTEM_PROMPT,
+    build_layer_analysis_prompt,
 )
 
 app = Flask(__name__)
@@ -30,6 +32,9 @@ CORS(app)
 SILICONFLOW_API_KEY = os.getenv('SILICONFLOW_API_KEY')
 if not SILICONFLOW_API_KEY:
     raise ValueError("SILICONFLOW_API_KEY 环境变量未设置！请运行: export SILICONFLOW_API_KEY='sk-your-key'")
+
+# API 基础地址
+SILICONFLOW_BASE_URL = 'https://api.siliconflow.cn/v1'
 
 # API 端点
 IMAGE_API_URL = 'https://api.siliconflow.cn/v1/images/generations'
@@ -497,6 +502,154 @@ def generate_layout_handler():
         'layout_config': fallback_layout,
         'error': 'fallback_layout_used',
     }), 200
+
+
+# ===================================
+# 分层生成分析接口
+# ===================================
+
+@app.route('/analyze-layer-plan', methods=['POST'])
+def analyze_layer_plan_handler():
+    """
+    智能分层分析接口
+    
+    输入用户意图（对话历史、选择参数、UI状态），
+    输出结构化的图层生成计划（JSON格式）
+    
+    请求体:
+    {
+        "chat_history": "对话历史",
+        "selected_options": {"key": ["value"]},
+        "ui_state": {"component_id": "value"}
+    }
+    
+    返回:
+    {
+        "success": true,
+        "layer_plan": [
+            {
+                "layer_id": "background",
+                "layer_type": "background",
+                "layer_name": "背景层",
+                "prompt": "...",
+                "order": 0,
+                "enabled": true,
+                "placement": {"x": 0.5, "y": 0.5, "scale": 1.0, "opacity": 1.0},
+                "generation_params": {"needs_transparent_bg": false, "aspect_ratio": "1:1"}
+            }
+        ],
+        "estimated_layers": 4,
+        "estimated_time_seconds": 45,
+        "suggestions": {"color_harmony": "...", "composition": "..."}
+    }
+    """
+    try:
+        data = request.get_json() or {}
+        chat_history = data.get('chat_history', '')
+        selected_options = data.get('selected_options', {})
+        ui_state = data.get('ui_state', {})
+        
+        print(f"\n{'='*60}")
+        print("📊 分层分析请求")
+        print(f"{'='*60}")
+        print(f"对话历史长度: {len(chat_history)} 字符")
+        print(f"选择参数: {list(selected_options.keys())}")
+        print(f"UI 状态: {list(ui_state.keys())}")
+        
+        # 构建分析提示词
+        analysis_prompt = build_layer_analysis_prompt(
+            chat_history=chat_history,
+            selected_options=selected_options,
+            ui_state=ui_state
+        )
+        
+        print(f"\n🎯 正在调用大模型分析图层计划...")
+        
+        # 调用大模型生成 JSON
+        url = f"{SILICONFLOW_BASE_URL}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {SILICONFLOW_API_KEY}",
+            "Content-Type": "application/json"
+        }
+        
+        payload = {
+            "model": DEFAULT_TEXT_MODEL,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": LAYER_ANALYSIS_SYSTEM_PROMPT
+                },
+                {
+                    "role": "user",
+                    "content": analysis_prompt
+                }
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0.3,  # 低温度确保结构化输出
+            "max_tokens": 2000
+        }
+        
+        response = requests.post(url, headers=headers, json=payload, timeout=60)
+        response.raise_for_status()
+        
+        result = response.json()
+        content = result.get('choices', [{}])[0].get('message', {}).get('content', '{}')
+        
+        # 解析 JSON
+        layer_plan_data = json.loads(content)
+        layer_plan = layer_plan_data.get('layer_plan', [])
+        
+        print(f"\n✅ 分析完成")
+        print(f"生成图层数: {len(layer_plan)}")
+        for layer in layer_plan:
+            print(f"  - {layer.get('layer_name')} ({layer.get('layer_type')})")
+        
+        # 估算生成时间（每层约 10-15 秒）
+        estimated_time = len(layer_plan) * 12
+        
+        return jsonify({
+            'success': True,
+            'layer_plan': layer_plan,
+            'estimated_layers': len(layer_plan),
+            'estimated_time_seconds': estimated_time,
+            'suggestions': layer_plan_data.get('suggestions', {})
+        })
+        
+    except requests.exceptions.Timeout:
+        print("❌ API 调用超时")
+        return jsonify({
+            'success': False,
+            'error': '分析超时，请重试'
+        }), 504
+        
+    except requests.exceptions.RequestException as e:
+        error_msg = str(e)
+        if hasattr(e, 'response') and e.response is not None:
+            try:
+                error_detail = e.response.json()
+                error_msg = error_detail.get('error', {}).get('message', error_msg)
+            except:
+                error_msg = e.response.text or error_msg
+        
+        print(f"❌ API 调用失败: {error_msg}")
+        return jsonify({
+            'success': False,
+            'error': f'API 调用失败: {error_msg}'
+        }), 500
+        
+    except json.JSONDecodeError as e:
+        print(f"❌ JSON 解析失败: {str(e)}")
+        return jsonify({
+            'success': False,
+            'error': 'AI 返回的数据格式错误'
+        }), 500
+        
+    except Exception as e:
+        print(f"❌ 未知错误: {str(e)}")
+        return jsonify({
+            'success': False,
+            'error': f'处理失败: {str(e)}'
+        }), 500
 
 
 # ===================================
