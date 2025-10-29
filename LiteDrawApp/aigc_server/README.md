@@ -4,7 +4,14 @@
 
 ## 🎉 最新更新
 
-**现已完整支持 OpenRouter 图像生成！** 查看 [CHANGELOG.md](./CHANGELOG.md) 了解详情。
+**现已支持 SiliconFlow（硅基流动）！** 国内服务商，速度更快，价格更低！⭐
+
+- ✅ OpenRouter 图像生成（已支持）
+- ✅ SiliconFlow 图像生成（新增）
+- ✅ Gemini 直接访问（已支持）
+- ✅ OpenAI 官方 API（已支持）
+
+查看 [CHANGELOG.md](./CHANGELOG.md) 了解详情。
 
 ## 📁 文件结构
 
@@ -21,6 +28,12 @@ aigc_server/
 ## 🚀 快速开始
 
 ### 方式一：使用启动脚本（推荐）⭐
+
+#### SiliconFlow（推荐国内用户）🇨🇳
+```bash
+export SILICONFLOW_API_KEY='sk-your-key'
+./aigc_server/start-siliconflow.sh
+```
 
 #### OpenRouter 用户
 ```bash
