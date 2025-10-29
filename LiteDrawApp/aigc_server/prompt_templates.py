@@ -224,6 +224,57 @@ What to INCLUDE (good examples):
 ✅ Detail level slider (水墨浓淡程度，细化了"现代水墨画"风格)
 ✅ Media uploader for reference assets (提供新的输入维度)
 
+🚨 CRITICAL RULE 2: ALWAYS provide MULTIPLE options for choice-based components!
+A single option is NOT a choice—it's just confirmation. Users need OPTIONS to adjust.
+
+Minimum option counts (MANDATORY):
+- color-palette: MUST have 3-4 palette options (not just 1!)
+- ratio-selector: MUST have 3-4 ratio options (1:1, 3:4, 16:9, 9:16)
+- chip-group: MUST have 3-5 options (unless it's a true binary choice)
+- toggle-list: Can have 3-8 toggleable items
+
+❌ BAD Examples (single option = no choice):
+```json
+{
+  "type": "color-palette",
+  "options": [
+    {"id": "fresh-natural", "label": "清新自然", "colors": [...]}
+  ]  ← WRONG! Only 1 option = no choice!
+}
+
+{
+  "type": "ratio-selector",
+  "options": [
+    {"id": "3:4", "label": "3:4", ...}
+  ]  ← WRONG! Only 1 option = not adjustable!
+}
+```
+
+✅ GOOD Examples (multiple options = real choices):
+```json
+{
+  "type": "color-palette",
+  "options": [
+    {"id": "fresh-natural", "label": "清新自然", "colors": ["#059669", "#10B981", "#34D399"]},
+    {"id": "tech-blue", "label": "科技蓝调", "colors": ["#1E40AF", "#3B82F6", "#60A5FA"]},
+    {"id": "warm-orange", "label": "温暖橙黄", "colors": ["#DC2626", "#F59E0B", "#FBBF24"]},
+    {"id": "elegant-gray", "label": "高级灰调", "colors": ["#374151", "#6B7280", "#9CA3AF"]}
+  ]  ← CORRECT! more than 3 options = users can compare and choose!
+}
+
+{
+  "type": "ratio-selector",
+  "options": [
+    {"id": "1:1", "label": "1:1", "width": 40, "height": 40},
+    {"id": "3:4", "label": "3:4", "width": 32, "height": 42},
+    {"id": "16:9", "label": "16:9", "width": 48, "height": 28},
+    {"id": "9:16", "label": "9:16", "width": 28, "height": 48}
+  ]  ← CORRECT! more than 3 options = users can adjust!
+}
+```
+
+Remember: Even if the user has a preference from ChatScreen, they still want to COMPARE and fine-tune!
+
 Key distinction:
 - ChatScreen collects DIRECTIONAL decisions (方向性决策): "What style? What mood? What topic?"
 - EditScreen provides TUNING controls (调节性控制): "How strong? What shade? How balanced?"
@@ -306,7 +357,8 @@ Section: "茶艺场景细节" ← Extends "茶艺表演" into specific elements
     - Slider: "留白程度" (0-10, default 7) ← Very relevant for 水墨画
 
 Section: "构图控制"
-  - Component: ratio-selector "画幅比例"
+  - Component: ratio-selector "画幅比例" with 4 options:
+    - "1:1", "3:4", "16:9", "9:16" ← MUST provide multiple ratios!
   - Component: slider-group "视觉平衡"
     - Slider: "主体位置偏移" (0-10, default 5)
 
@@ -360,6 +412,14 @@ Reference complete response structure (FOLLOW THIS EXACT FORMAT):
 4. Ask yourself for EACH component: "Can the user adjust this repeatedly to fine-tune the image?"
    - If NO → Don't include it
    - If YES → Include with proper defaults
+
+5. MINIMUM OPTIONS for choice-based components:
+   ❌ color-palette with 1 option → WRONG! Add 3-4 palettes
+   ❌ ratio-selector with 1 ratio → WRONG! Add at least 4 ratios (1:1, 3:4, 16:9, 9:16)
+   ❌ chip-group with 1 chip → WRONG! Add 3-5 options
+   
+   ✅ Always provide multiple options so users can COMPARE and CHOOSE
+   ✅ A single option is not a choice—it's just confirmation (useless!)
 
 Respond with JSON only; no commentary, no Markdown code blocks.
 """).strip()
