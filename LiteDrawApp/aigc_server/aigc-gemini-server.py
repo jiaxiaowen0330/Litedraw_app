@@ -160,25 +160,31 @@ def generate_layout_handler():
 
     try:
         print("开始调用 Gemini 生成动态界面配置...")
+        print(f"📝 提示词长度: {len(layout_prompt)} 字符")
+        
         response = client.models.generate_content(
             model="gemini-2.5-flash",
             contents=layout_prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
-                temperature=0.4,
+                temperature=0.3,  # 降低温度提高确定性
             ),
         )
         raw_text = response.text
-        print(f"模型返回：{raw_text[:800]}")
+        
+        print(f"📄 模型返回长度: {len(raw_text)} 字符")
+        print(f"📄 模型返回（前500字符）：{raw_text[:500]}")
 
         normalized = normalize_layout_response(raw_text)
         if normalized:
-            print("动态界面配置生成成功。")
+            print("✅ 动态界面配置生成成功！")
             return jsonify(normalized)
 
-        print("模型返回结果无效，使用兜底配置。")
+        print("⚠️  模型返回结果无效，使用兜底配置。")
     except Exception as e:
-        print(f"生成动态界面失败: {e}")
+        print(f"❌ 生成动态界面失败: {e}")
+        import traceback
+        traceback.print_exc()
 
     fallback_prompt = prompt_hint if isinstance(prompt_hint, str) and prompt_hint else "Prompt generation failed. Please retry."
     if prompt_template and fallback_prompt == prompt_hint:

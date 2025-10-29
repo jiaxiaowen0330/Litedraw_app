@@ -381,26 +381,52 @@ def generate_layout_handler():
     
     try:
         print("开始调用 SiliconFlow 生成动态界面配置...")
+        print(f"📝 提示词长度: {len(layout_prompt)} 字符")
         
-        # 在提示词中强调返回 JSON
-        enhanced_prompt = f"{layout_prompt}\n\n重要：请严格按照要求返回 JSON 格式，不要包含任何 markdown 标记或额外说明。"
+        # 在提示词中强调返回 JSON 格式
+        enhanced_prompt = f"""{layout_prompt}
+
+=== 重要输出要求 ===
+1. 必须返回标准 JSON 格式
+2. 不要使用 markdown 代码块标记（```json 或 ```）
+3. 不要添加任何解释性文字
+4. 确保 JSON 包含 "text_response" 和 "layout_config" 两个顶层字段
+5. 如果你返回的是 layout_config 的内容，请确保包装在正确的结构中
+
+输出格式示例：
+{{
+  "text_response": "详细的英文提示词",
+  "layout_config": {{
+    "meta": {{"summary": "中文摘要", "sourcePrompt": "与text_response相同"}},
+    "sections": [...]
+  }}
+}}
+
+现在请严格按照这个格式返回 JSON："""
         
         response = requests.post(
             CHAT_API_URL,
             json={
                 'model': DEFAULT_TEXT_MODEL,
                 'messages': [
-                    {'role': 'user', 'content': enhanced_prompt}
+                    {
+                        'role': 'system',
+                        'content': 'You are a JSON generator. Always return valid JSON without markdown formatting or explanations.'
+                    },
+                    {
+                        'role': 'user',
+                        'content': enhanced_prompt
+                    }
                 ],
                 'max_tokens': 4096,
-                'temperature': 0.4,
+                'temperature': 0.3,  # 降低温度以提高确定性
                 'stream': False
             },
             headers={
                 'Authorization': f'Bearer {SILICONFLOW_API_KEY}',
                 'Content-Type': 'application/json'
             },
-            timeout=60
+            timeout=90  # 增加超时时间
         )
         
         if response.status_code != 200:
@@ -409,26 +435,56 @@ def generate_layout_handler():
         result = response.json()
         raw_text = result['choices'][0]['message']['content']
         
-        print(f"模型返回（截断）：{raw_text[:800]}")
+        print(f"📄 模型返回长度: {len(raw_text)} 字符")
+        print(f"📄 模型返回（前500字符）：{raw_text[:500]}")
         
-        # 清理和解析 JSON
+        # 多层清理 JSON
         clean_text = raw_text.strip()
+        
+        # 移除 markdown 代码块
         if clean_text.startswith('```json'):
             clean_text = clean_text[7:]
-        if clean_text.startswith('```'):
+            print("🧹 移除了 ```json 标记")
+        elif clean_text.startswith('```'):
             clean_text = clean_text[3:]
+            print("🧹 移除了 ``` 标记")
+        
         if clean_text.endswith('```'):
             clean_text = clean_text[:-3]
+            print("🧹 移除了结尾 ``` 标记")
+        
         clean_text = clean_text.strip()
         
+        # 移除可能的前导文字
+        if not clean_text.startswith('{'):
+            # 查找第一个 {
+            json_start = clean_text.find('{')
+            if json_start > 0:
+                print(f"🧹 移除了前导文字（{json_start} 字符）")
+                clean_text = clean_text[json_start:]
+        
+        # 移除可能的尾随文字
+        if not clean_text.endswith('}'):
+            # 查找最后一个 }
+            json_end = clean_text.rfind('}')
+            if json_end > 0:
+                print(f"🧹 移除了尾随文字")
+                clean_text = clean_text[:json_end + 1]
+        
+        print(f"📄 清理后长度: {len(clean_text)} 字符")
+        print(f"📄 清理后（前200字符）：{clean_text[:200]}")
+        
+        # 尝试解析和规范化
         normalized = normalize_layout_response(clean_text)
         if normalized:
-            print("动态界面配置生成成功。")
+            print("✅ 动态界面配置生成成功！")
             return jsonify(normalized)
         
-        print("模型返回结果无效，使用兜底配置。")
+        print("⚠️  模型返回结果无效，使用兜底配置。")
     except Exception as e:
-        print(f"生成动态界面失败: {e}")
+        print(f"❌ 生成动态界面失败: {e}")
+        import traceback
+        traceback.print_exc()
     
     # 兜底配置
     fallback_prompt = prompt_hint if isinstance(prompt_hint, str) and prompt_hint else "Prompt generation failed. Please retry."

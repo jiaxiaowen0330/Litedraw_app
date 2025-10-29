@@ -60,6 +60,38 @@ FALLBACK_LAYOUT_CONFIG = {
                     "defaultValue": ["stylized"],
                 },
                 {
+                    "type": "color-palette",
+                    "id": "color-scheme",
+                    "title": "色彩方案",
+                    "options": [
+                        {
+                            "id": "fresh-natural",
+                            "label": "清新自然",
+                            "colors": ["#059669", "#10B981", "#34D399"],
+                            "description": "清新绿意，自然舒适"
+                        },
+                        {
+                            "id": "tech-blue",
+                            "label": "科技蓝调",
+                            "colors": ["#1E40AF", "#3B82F6", "#60A5FA"],
+                            "description": "现代科技感，专业稳重"
+                        },
+                        {
+                            "id": "warm-orange",
+                            "label": "温暖橙黄",
+                            "colors": ["#DC2626", "#F59E0B", "#FBBF24"],
+                            "description": "活力温暖，积极向上"
+                        },
+                        {
+                            "id": "elegant-gray",
+                            "label": "高级灰调",
+                            "colors": ["#374151", "#6B7280", "#9CA3AF"],
+                            "description": "简约高级，现代时尚"
+                        },
+                    ],
+                    "defaultOptionId": "tech-blue",
+                },
+                {
                     "type": "chip-group",
                     "id": "mood",
                     "title": "画面情绪",
@@ -172,9 +204,34 @@ Guiding principles:
 - Prefer explicit component defaults over free-form text so users can iterate visually.
 - Keep labels, descriptions, and option text in Chinese to match the product voice.
 - Prioritize parameters that users will fine-tune repeatedly during image iteration (e.g., stylization strength, reference asset toggles, palette variations, lighting/atmosphere, composition refinements).
-- 当需要参考素材时，务必在配置中加入 media-uploader，并将其所在的“参考素材”section 排在所有部分之前。
-- Avoid duplicating ChatScreen inputs; instead, refine or extend them into richer configuration knobs.
+- 当需要参考素材时，务必在配置中加入 media-uploader，并将其所在的"参考素材"section 排在所有部分之前。
+- **IMPORTANT: Always include a color-palette component to control color schemes and mood.** Colors are critical for visual design. Create 3-4 themed palette options with descriptive Chinese names (e.g., "清新自然", "科技蓝调", "温暖橙黄", "高级灰调").
 - When helpful, articulate trade-offs (e.g., realism vs. stylization) and expose them as balanced controls.
+
+🚨 CRITICAL: DO NOT REPEAT ChatScreen selections!
+EditScreen is for ADJUSTABLE parameters, NOT for re-displaying FIXED choices.
+
+What to AVOID (bad examples):
+❌ If user chose "现代水墨画" in ChatScreen → DO NOT add a chip-group asking them to choose style again
+❌ If user chose "茶艺表演" as topic → DO NOT add a single-choice selector repeating this
+❌ If user chose "雅致高雅" as mood → DO NOT ask them to pick mood again with same options
+
+What to INCLUDE (good examples):
+✅ Color intensity slider (未在 ChatScreen 选择过的可调参数)
+✅ Color palette with 4 options (延伸了"雅致"，提供具体配色方案)
+✅ Lighting strength slider (可以反复微调的参数)
+✅ Composition balance slider (视觉权重，ChatScreen 未涉及)
+✅ Detail level slider (水墨浓淡程度，细化了"现代水墨画"风格)
+✅ Media uploader for reference assets (提供新的输入维度)
+
+Key distinction:
+- ChatScreen collects DIRECTIONAL decisions (方向性决策): "What style? What mood? What topic?"
+- EditScreen provides TUNING controls (调节性控制): "How strong? What shade? How balanced?"
+
+If the user already chose something in ChatScreen, your job is to:
+1. ACCEPT it as a constraint (接受为约束)
+2. EXTEND it into adjustable parameters (延伸为可调参数)
+3. NEVER ask them to choose the same thing again (绝不重复询问)
 
 Context:
 ---
@@ -185,29 +242,126 @@ Collected form selections (JSON):
 {selected_options}
 ---
 
-Output requirements:
-- Return a JSON object containing text_response and layout_config.
-- text_response: the English generation prompt synthesizing the creative intent.
-- layout_config: follow the DynamicLayoutConfig schema. meta must include summary (Chinese), sourcePrompt (exactly text_response), and optional promptSeed (short English tag).
-- Each section must provide id, title, optional description, and a components array built from the approved library.
+⚠️ CRITICAL OUTPUT STRUCTURE - MUST FOLLOW EXACTLY:
+
+Your response MUST be a JSON object with exactly TWO top-level keys:
+1. "text_response" (string, REQUIRED) - The English generation prompt
+2. "layout_config" (object, REQUIRED) - The dynamic interface configuration
+
+Structure template (THIS IS MANDATORY):
+{
+  "text_response": "Your detailed English prompt here...",
+  "layout_config": {
+    "meta": {
+      "summary": "中文摘要",
+      "sourcePrompt": "MUST be identical to text_response above",
+      "promptSeed": "optional-short-tag"
+    },
+    "sections": [...]
+  }
+}
+
+Detailed requirements:
+- text_response: Polished English prompt synthesizing the full creative intent discovered from chat history.
+- layout_config.meta.summary: Brief Chinese description of the creative direction.
+- layout_config.meta.sourcePrompt: MUST exactly match text_response (copy it, don't paraphrase).
+- layout_config.sections: Array of 3-5 focused sections using approved components only.
+- Each section needs: id, title, optional description, and components array.
 - Components must come from the curated library below with complete fields and sensible defaults.
 
 {component_library}
 
-Example product thinking 1 (adapt as needed):
-- User goal: “Space-themed coffee shop poster” with neon lighting and dessert displays.
-- Product framing: Define audience focus, hero items, palette, and lighting intensity. Offer chip-group for target vibe, color-palette for neon schemes, slider-group for glow vs. clarity, media-uploader for dessert references.
-- Section plan: “内容焦点”, “视觉氛围”, “素材管理”.
+Example 1 - Avoiding duplication (STUDY THIS CAREFULLY):
 
-Example product thinking 2:
-- User goal: “Kids’ science lab classroom” illustration highlighting equipment, bright colors, and safety reminders.
-- Product framing: Manage prop requirements, balance playful vs. educational tone, ensure safety messaging. Use media-uploader for reference assets, chip-group for prop emphasis, slider-group for playful/serious blend, toggle-list for safety callouts.
-- Section plan: “道具与素材”, “课堂布置”, “情绪调节”.
+ChatScreen selections:
+- Style: "现代水墨画" (already chosen)
+- Topic: "茶艺表演" (already chosen)
+- Mood: "雅致高雅" (already chosen)
 
-Reference layout structure (for inspiration, adapt to scenario):
+❌ BAD EditScreen (just repeating ChatScreen):
+Section: "创意方向"
+  - Component: chip-group "视觉风格" with single option "现代水墨画" ← WRONG! Already chosen!
+  - Component: chip-group "主题焦点" with single option "茶艺表演" ← WRONG! Already chosen!
+  - Component: chip-group "氛围" with single option "雅致高雅" ← WRONG! Already chosen!
+
+✅ GOOD EditScreen (extending into adjustable parameters):
+Section: "水墨表现"
+  - Component: slider-group "笔墨浓淡"
+    - Slider: "墨色深浅" (0-10, default 5) ← NEW adjustable parameter
+    - Slider: "笔触力度" (0-10, default 6) ← NEW adjustable parameter
+  - Component: color-palette "雅致配色" ← Extends "雅致" mood into specific colors
+    - Option: "素雅灰墨" ["#4B5563", "#6B7280", "#9CA3AF"]
+    - Option: "淡雅青绿" ["#059669", "#10B981", "#6EE7B7"]
+    - Option: "古典棕褐" ["#78350F", "#92400E", "#B45309"]
+    - Option: "清雅蓝灰" ["#1E40AF", "#3B82F6", "#60A5FA"]
+
+Section: "茶艺场景细节" ← Extends "茶艺表演" into specific elements
+  - Component: toggle-list "场景元素"
+    - Option: "茶具特写" (default: true)
+    - Option: "茶师动作" (default: true)
+    - Option: "茶烟氤氲" (default: true)
+    - Option: "背景摆设" (default: false)
+  - Component: slider-group "场景氛围"
+    - Slider: "光影对比度" (0-10, default 4)
+    - Slider: "留白程度" (0-10, default 7) ← Very relevant for 水墨画
+
+Section: "构图控制"
+  - Component: ratio-selector "画幅比例"
+  - Component: slider-group "视觉平衡"
+    - Slider: "主体位置偏移" (0-10, default 5)
+
+---
+
+Example 2 - Space coffee shop poster:
+
+ChatScreen selections:
+- Theme: "Space-themed coffee shop"
+- Target: "Young urban professionals"
+- Style: "Neon cyberpunk"
+
+❌ BAD: Adding chip-group "风格选择" with only "赛博霓虹" ← Already decided!
+
+✅ GOOD:
+Section: "霓虹色彩"
+  - color-palette with "赛博霓虹", "深空蓝紫", "暖光琥珀", "极简黑白"
+  - slider-group "光效强度"
+    - Slider: "霓虹发光强度" (0-10)
+    - Slider: "星空背景亮度" (0-10)
+
+Section: "构成元素"
+  - toggle-list: Coffee items, Desserts, Space elements
+  - media-uploader for product references
+
+Example product thinking 3 (color-palette examples):
+- Tech product: color-palette with options like {"id":"tech-blue","label":"科技蓝调","colors":["#1E40AF","#3B82F6","#60A5FA"]}, {"id":"modern-gray","label":"现代灰调","colors":["#374151","#6B7280","#9CA3AF"]}, {"id":"vibrant-purple","label":"活力紫色","colors":["#7C3AED","#A78BFA","#C4B5FD"]}
+- Nature theme: color-palette with options like {"id":"fresh-green","label":"清新绿意","colors":["#059669","#10B981","#34D399"]}, {"id":"warm-earth","label":"温暖大地","colors":["#92400E","#B45309","#D97706"]}, {"id":"ocean-blue","label":"海洋蓝","colors":["#0369A1","#0284C7","#0EA5E9"]}
+
+Reference complete response structure (FOLLOW THIS EXACT FORMAT):
 {example_layout}
 
-Respond with JSON only; do not add commentary or Markdown.
+🚨 FINAL REMINDERS:
+
+1. JSON Structure: MUST have BOTH "text_response" and "layout_config"
+2. NO DUPLICATION: Review the "Collected form selections" above
+   - If user already chose something → DO NOT ask again
+   - EXTEND it into adjustable parameters instead
+   - Think: "What can they TUNE about this choice?"
+
+3. Bad vs Good pattern:
+   ❌ User chose "现代风" → Adding chip-group with only "现代风"
+   ✅ User chose "现代风" → Adding slider for "现代感强度" (0-10)
+   
+   ❌ User chose "蓝色调" → Adding single-choice "蓝色"
+   ✅ User chose "蓝色调" → Adding color-palette with 4 blue variations
+   
+   ❌ User chose "科技感" → Adding toggle "科技元素"
+   ✅ User chose "科技感" → Adding slider "光效强度", toggle-list for specific tech elements
+
+4. Ask yourself for EACH component: "Can the user adjust this repeatedly to fine-tune the image?"
+   - If NO → Don't include it
+   - If YES → Include with proper defaults
+
+Respond with JSON only; no commentary, no Markdown code blocks.
 """).strip()
 
 
@@ -217,24 +371,40 @@ def extend_prompt_with_layout_instructions(base_prompt: str, selected_options: d
     options_json = json.dumps(options, ensure_ascii=False, indent=2) if options else "{}"
     example_layout_json = json.dumps(FALLBACK_LAYOUT_CONFIG, ensure_ascii=False, indent=2)
 
+    # 创建完整示例
+    complete_example = {
+        "text_response": "A modern tech product poster featuring sleek gadgets against a minimalist background, with vibrant blue and purple accents, clean typography, and dynamic lighting to convey innovation and professionalism.",
+        "layout_config": json.loads(example_layout_json) if isinstance(example_layout_json, str) else example_layout_json
+    }
+    complete_example_json = json.dumps(complete_example, ensure_ascii=False, indent=2)
+    
     extra_instructions = dedent(f"""
+⚠️ CRITICAL: Your response MUST be a JSON object with TWO top-level keys:
+{{
+  "text_response": "Your English prompt here...",
+  "layout_config": {{...}}
+}}
+
 Additional output requirements:
-1. Respond with a JSON object containing "text_response" and "layout_config".
-   - "text_response": the polished English prompt that consolidates the user’s creative intent.
-   - "layout_config": a DynamicLayoutConfig that turns the intent into GUI controls.
-2. meta must include summary (keep it in Chinese), sourcePrompt (equal to text_response), and optional promptSeed (short English phrase).
-3. Position the dynamic interface as a refinement workspace distinct from ChatScreen: expose adjustable levers (subject focus, visual style, composition, lighting, color, assets) through intuitive components rather than additional chat copy. Do not re-display or restate the exact options the user already chose on ChatScreen—only surface parameters that remain tunable.
-4. 如果场景涉及任何参考素材或资产，请添加一个名为“参考素材”（或语义等价）的 section，使用 media-uploader 组件，并确保它是 layout_config.sections 的第一个元素。
-5. Sections may only use the component types listed below and must satisfy their field requirements.
+1. "text_response" (REQUIRED): The polished English prompt consolidating the user's creative intent.
+2. "layout_config" (REQUIRED): A DynamicLayoutConfig that turns the intent into GUI controls.
+3. layout_config.meta MUST include:
+   - "summary": Chinese description
+   - "sourcePrompt": MUST be identical to text_response
+   - "promptSeed": Optional short English tag
+4. Position the dynamic interface as a refinement workspace distinct from ChatScreen: expose adjustable levers (subject focus, visual style, composition, lighting, color, assets) through intuitive components.
+5. 如果场景涉及任何参考素材或资产，请添加一个名为"参考素材"的 section，使用 media-uploader 组件，并确保它是第一个 section。
+6. Sections may only use the component types listed below:
 {COMPONENT_LIBRARY_PROMPT}
-6. Whenever reference assets could help, include at least one media-uploader section and keep it at the very top of the layout.
-7. Create 3–5 concise sections tailored to the scenario, ensuring default values align with option ids and emphasizing clarity over redundancy.
-8. Output raw JSON only—no supplementary commentary or Markdown.
+7. Create 3–5 concise sections tailored to the scenario.
+8. Output raw JSON only—no commentary, no Markdown.
 
-Form selections for reference (JSON): {options_json}
+Form selections for reference: {options_json}
 
-Example layout_config structure (use as structural inspiration only):
-{example_layout_json}
+Complete response example (FOLLOW THIS EXACT STRUCTURE):
+{complete_example_json}
+
+🚨 DO NOT return only layout_config! MUST include text_response at top level!
 """).strip()
 
     if trimmed_prompt:
@@ -246,7 +416,44 @@ def build_layout_prompt(chat_history: str, selected_options: dict, final_prompt_
     history = chat_history.strip() if chat_history else "N/A"
     options = selected_options if isinstance(selected_options, dict) else {}
     options_json = json.dumps(options, ensure_ascii=False, indent=2) if options else "N/A"
-    example_layout_json = json.dumps(FALLBACK_LAYOUT_CONFIG, ensure_ascii=False, indent=2)
+    
+    # 创建完整的示例，包含 text_response 和 layout_config（这是模型最容易忽略的！）
+    complete_example = {
+        "text_response": "A modern tech product poster featuring sleek gadgets against a minimalist background, with vibrant blue and purple accents, clean typography, and dynamic lighting to convey innovation and professionalism.",
+        "layout_config": FALLBACK_LAYOUT_CONFIG
+    }
+    example_complete_json = json.dumps(complete_example, ensure_ascii=False, indent=2)
+    
+    # 动态分析 selected_options，明确告诉模型哪些已经选择过了
+    selected_items_analysis = ""
+    if options and isinstance(options, dict):
+        selected_list = []
+        for key, value in options.items():
+            if value:  # 非空值
+                if isinstance(value, list):
+                    selected_list.append(f"- {key}: {', '.join(str(v) for v in value)}")
+                else:
+                    selected_list.append(f"- {key}: {value}")
+        
+        if selected_list:
+            selected_items_analysis = f"""
+⚠️ CRITICAL ANALYSIS OF ChatScreen SELECTIONS:
+
+The user has ALREADY made these choices in ChatScreen:
+{chr(10).join(selected_list)}
+
+🚫 DO NOT create components that simply re-display these exact choices!
+✅ INSTEAD, create adjustable parameters that let users TUNE aspects of these choices.
+
+Examples of how to EXTEND (not repeat):
+- If they chose a style → Add sliders for intensity/strength of that style
+- If they chose a mood → Add color-palette with variations fitting that mood
+- If they chose a topic → Add toggle-list for specific elements within that topic
+- If they chose a color → Add color-palette with shades/variations of that color family
+
+Remember: EditScreen is for ADJUSTING, not RE-CHOOSING!
+"""
+    
     hint = final_prompt_hint.strip() if isinstance(final_prompt_hint, str) else ""
     hint_text = hint or "N/A"
 
@@ -254,8 +461,13 @@ def build_layout_prompt(chat_history: str, selected_options: dict, final_prompt_
         chat_history=history,
         selected_options=options_json,
         component_library=COMPONENT_LIBRARY_PROMPT,
-        example_layout=example_layout_json,
+        example_layout=example_complete_json,
     )
+    
+    # 插入动态分析
+    if selected_items_analysis:
+        prompt += selected_items_analysis
+    
     if hint:
         prompt += (
             f"\n\nAdditional note:\n"
@@ -266,41 +478,84 @@ def build_layout_prompt(chat_history: str, selected_options: dict, final_prompt_
 
 
 def normalize_layout_response(raw_text: str):
+    """
+    规范化布局响应，增强容错性
+    
+    支持两种格式：
+    1. {"text_response": "...", "layout_config": {...}}
+    2. {"meta": {...}, "sections": [...]} (直接返回 layout_config 内容)
+    """
     try:
         parsed = json.loads(raw_text)
     except json.JSONDecodeError as exc:
-        print(f"JSON 解析失败: {exc}")
+        print(f"❌ JSON 解析失败: {exc}")
+        print(f"原始文本（前200字符）: {raw_text[:200]}")
         return None
 
     if not isinstance(parsed, dict):
+        print(f"❌ 解析结果不是字典: {type(parsed)}")
         return None
 
-    text_response = parsed.get("text_response")
-    layout_config = parsed.get("layout_config")
-
-    if not isinstance(layout_config, dict):
-        layout_config = {}
-
-    sections = layout_config.get("sections")
-    if not isinstance(sections, list):
-        layout_config["sections"] = []
-
-    meta = layout_config.get("meta") if isinstance(layout_config.get("meta"), dict) else {}
-
-    if not text_response:
-        text_response = meta.get("sourcePrompt")
-
-    if not text_response:
-        print("返回结果缺少 text_response。")
+    # 情况1：标准格式 {"text_response": "...", "layout_config": {...}}
+    if "layout_config" in parsed or "text_response" in parsed:
+        text_response = parsed.get("text_response")
+        layout_config = parsed.get("layout_config")
+        
+        if not isinstance(layout_config, dict):
+            layout_config = {}
+        
+        sections = layout_config.get("sections")
+        if not isinstance(sections, list):
+            layout_config["sections"] = []
+        
+        meta = layout_config.get("meta") if isinstance(layout_config.get("meta"), dict) else {}
+        
+        # 容错：从 meta.sourcePrompt 提取 text_response
+        if not text_response:
+            text_response = meta.get("sourcePrompt")
+        
+        if not text_response:
+            print("⚠️  返回结果缺少 text_response，但尝试继续...")
+            text_response = "Generated layout based on conversation"
+        
+        meta.setdefault("sourcePrompt", text_response)
+        meta.setdefault("summary", "根据对话生成的动态编辑界面。")
+        layout_config["meta"] = meta
+        parsed["layout_config"] = layout_config
+        parsed["text_response"] = text_response
+        
+        print(f"✅ 格式1解析成功：text_response 长度 {len(text_response)}, sections 数量 {len(layout_config.get('sections', []))}")
+        return parsed
+    
+    # 情况2：直接返回 layout_config 内容 {"meta": {...}, "sections": [...]}
+    elif "sections" in parsed and "meta" in parsed:
+        print("📝 检测到直接返回 layout_config 格式，进行转换...")
+        
+        layout_config = parsed
+        meta = layout_config.get("meta", {})
+        
+        # 从 meta.sourcePrompt 提取 text_response
+        text_response = meta.get("sourcePrompt", "")
+        
+        if not text_response:
+            print("⚠️  meta 中也缺少 sourcePrompt，使用默认值")
+            text_response = "Generated layout based on conversation"
+        
+        meta.setdefault("sourcePrompt", text_response)
+        meta.setdefault("summary", "根据对话生成的动态编辑界面。")
+        layout_config["meta"] = meta
+        
+        result = {
+            "text_response": text_response,
+            "layout_config": layout_config
+        }
+        
+        print(f"✅ 格式2解析成功：text_response 长度 {len(text_response)}, sections 数量 {len(layout_config.get('sections', []))}")
+        return result
+    
+    else:
+        print(f"❌ 无法识别的响应格式，顶层键: {list(parsed.keys())}")
         return None
-
-    meta.setdefault("sourcePrompt", text_response)
-    meta.setdefault("summary", "根据对话生成的动态编辑界面。")
-    layout_config["meta"] = meta
-    parsed["layout_config"] = layout_config
-    parsed["text_response"] = text_response
-
-    return parsed
 
 
 __all__ = [

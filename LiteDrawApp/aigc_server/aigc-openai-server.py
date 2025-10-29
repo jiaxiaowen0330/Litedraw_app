@@ -397,27 +397,36 @@ def generate_layout_handler():
     print(layout_prompt[:1000])
 
     try:
+        print("开始调用 OpenAI/OpenRouter 生成动态界面配置...")
+        print(f"📝 提示词长度: {len(layout_prompt)} 字符")
+        
         resp, _used_response_format = call_responses_create_json_object(
             layout_prompt,
-            temperature=0.4,
+            temperature=0.3,  # 降低温度提高确定性
         )
         raw_text, parsed = extract_json_object_text(resp)
+        
         if raw_text:
-            print(f"模型返回（截断）：{raw_text[:800]}")
+            print(f"📄 模型返回长度: {len(raw_text)} 字符")
+            print(f"📄 模型返回（前500字符）：{raw_text[:500]}")
+        
         # 用文本优先（更通用），落不到再用 parsed
         normalized = None
         if raw_text:
             normalized = normalize_layout_response(raw_text)
         if not normalized and parsed is not None:
+            print("📝 尝试使用解析后的 JSON")
             normalized = normalize_layout_response(json.dumps(parsed, ensure_ascii=False))
 
         if normalized:
-            print("动态界面配置生成成功。")
+            print("✅ 动态界面配置生成成功！")
             return jsonify(normalized)
 
-        print("模型返回结果无效，使用兜底配置。")
+        print("⚠️  模型返回结果无效，使用兜底配置。")
     except Exception as e:
-        print(f"生成动态界面失败: {e}")
+        print(f"❌ 生成动态界面失败: {e}")
+        import traceback
+        traceback.print_exc()
 
     # 兜底
     fallback_prompt = prompt_hint if isinstance(prompt_hint, str) and prompt_hint else "Prompt generation failed. Please retry."

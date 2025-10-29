@@ -64,6 +64,38 @@ export const FALLBACK_LAYOUT_CONFIG: DynamicLayoutConfig = {
           defaultValue: ['stylized'],
         },
         {
+          type: 'color-palette',
+          id: 'color-scheme',
+          title: '色彩方案',
+          options: [
+            {
+              id: 'fresh-natural',
+              label: '清新自然',
+              colors: ['#059669', '#10B981', '#34D399'],
+              description: '清新绿意，自然舒适'
+            },
+            {
+              id: 'tech-blue',
+              label: '科技蓝调',
+              colors: ['#1E40AF', '#3B82F6', '#60A5FA'],
+              description: '现代科技感，专业稳重'
+            },
+            {
+              id: 'warm-orange',
+              label: '温暖橙黄',
+              colors: ['#DC2626', '#F59E0B', '#FBBF24'],
+              description: '活力温暖，积极向上'
+            },
+            {
+              id: 'elegant-gray',
+              label: '高级灰调',
+              colors: ['#374151', '#6B7280', '#9CA3AF'],
+              description: '简约高级，现代时尚'
+            },
+          ],
+          defaultOptionId: 'tech-blue',
+        },
+        {
           type: 'chip-group',
           id: 'mood',
           title: '画面情绪',
