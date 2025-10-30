@@ -67,9 +67,11 @@ const LoadingScreen = ({ navigation, route }: any) => {
   const pipeline: GenerationPipelineParams | undefined = params.pipeline;
   const layerPlan: LayerGenerationPlan | undefined = params.layerPlan;
   const originalPayload = params.originalPayload;
+  const compositionMode = params.compositionMode || false;  // 🔥 新增：组装模式
+  const materialsData = params.materialsData || [];  // 🔥 新增：素材数据
 
   const [statusText, setStatusText] = useState<string>(
-    params.statusText ?? '正在生成您的创意内容',
+    params.statusText ?? '正在为您的创意生成专属界面',
   );
   const [progress, setProgress] = useState<number>(0);
 
@@ -521,6 +523,239 @@ const LoadingScreen = ({ navigation, route }: any) => {
 
     runLayeredGeneration();
   }, [navigation, layerPlan, originalPayload, progressAnim]);
+
+  // 🔥 新增：组装模式 - 只生成背景 + 组装素材
+  useEffect(() => {
+    if (!compositionMode || hasTriggeredPipeline.current) {
+      return;
+    }
+    hasTriggeredPipeline.current = true;
+
+    const runCompositionGeneration = async () => {
+      try {
+        console.log('\n🎨 开始组装模式生成');
+        console.log(`素材数量: ${materialsData.length}`);
+        
+        // 计算画布尺寸
+        const screenWidth = Dimensions.get('window').width;
+        const aspectRatio = originalPayload?.uiState?.['aspect-ratio'] || '3:4';
+        const aspectRatioValue = parseAspectRatio(aspectRatio);
+        const canvasWidth = screenWidth;
+        const canvasHeight = canvasWidth * aspectRatioValue;
+        
+        console.log(`画布尺寸: ${canvasWidth}x${canvasHeight} (${aspectRatio})`);
+        
+        // ====================================
+        // Step 1: 生成背景图（如果背景层未准备好）
+        // ====================================
+        setStatusText('正在生成背景图...');
+        setProgress(0.2);
+        
+        const backgroundTask = layerPlan?.layer_plan.find(
+          t => t.layer_type === 'background'
+        );
+        const backgroundMaterial = materialsData.find(
+          (m: any) => m.layerType === 'background'
+        );
+        
+        let backgroundImageUri: string | null = backgroundMaterial?.uri || null;
+        
+        // 如果背景素材没有准备好，生成一个
+        if (!backgroundImageUri && backgroundTask) {
+          console.log('🖼️ 背景层未准备，开始生成...');
+          
+          const imageSize = '768x1024';
+          const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-image`, {
+            prompt: backgroundTask.prompt,
+            image_size: imageSize,
+          }, {
+            timeout: 120000,
+          });
+          
+          const imageBase64 = response.data.image_base64;
+          backgroundImageUri = imageBase64.startsWith('data:')
+            ? imageBase64
+            : `data:image/png;base64,${imageBase64}`;
+          
+          console.log('✅ 背景层生成完成');
+        } else if (backgroundImageUri) {
+          console.log('✅ 背景层已准备好');
+        }
+        
+        setProgress(0.5);
+        
+        // ====================================
+        // Step 2: 收集所有启用的素材
+        // ====================================
+        setStatusText('正在收集素材...');
+        
+        const enabledMaterials = materialsData.filter(
+          (m: any) => m.enabled && m.uri && m.layerType !== 'background'
+        );
+        
+        console.log(`\n📦 收集启用的素材: ${enabledMaterials.length} 个`);
+        enabledMaterials.forEach((m: any, i: number) => {
+          console.log(`   - [${i + 1}] ${m.layerName} (${m.source})`);
+        });
+        
+        setProgress(0.7);
+        
+        // ====================================
+        // Step 3: 使用默认布局创建图层 ⭐
+        // ====================================
+        setStatusText('正在组装画布...');
+        
+        const { autoLayoutLayers } = await import('../utils/autoLayout');
+        
+        // 📍 使用默认布局（左上角）
+        const layoutResults = autoLayoutLayers(
+          enabledMaterials,
+          layerPlan?.layer_plan || [],
+          {
+            canvasWidth,
+            canvasHeight,
+            aspectRatio,
+          },
+          'default'  // 📍 使用默认布局策略
+        );
+        
+        console.log('\n📐 布局计算完成');
+        
+        // 创建图层对象
+        const allLayers: PreviewImageLayer[] = [];
+        
+        for (let i = 0; i < enabledMaterials.length; i++) {
+          const material = enabledMaterials[i];
+          const layout = layoutResults[i];
+          const task = layerPlan?.layer_plan.find(t => t.layer_id === material.layerId);
+          
+          if (!task) {
+            console.warn(`⚠️ 未找到图层任务: ${material.layerId}`);
+            continue;
+          }
+          
+          // 创建图层对象
+          const layer: PreviewImageLayer = {
+            id: material.layerId,
+            type: 'image',
+            name: material.layerName,
+            uri: material.uri,
+            sourceType: material.source === 'uploaded' ? 'uploaded' : 'generated',
+            locked: false,
+            hidden: false,
+            opacity: 1.0,
+            zIndex: layout.zIndex,
+            
+            // 🔥 应用布局结果
+            transform: {
+              x: layout.position.x,
+              y: layout.position.y,
+              scale: layout.scale,
+              rotation: 0,
+            },
+            
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            
+            metadata: {
+              layerType: task.layer_type,
+              materialSource: material.source,
+              hasTransparentBg: material.hasTransparentBg,
+              originalPrompt: task.prompt,
+              layoutStrategy: 'default',
+              
+              // 保存相对坐标
+              relativePosition: {
+                x: layout.position.x / canvasWidth,
+                y: layout.position.y / canvasHeight,
+              },
+              
+              // 保存AI建议的位置（供未来参考）
+              aiSuggestedPosition: task.placement,
+            },
+          };
+          
+          allLayers.push(layer);
+          
+          console.log(`   ✅ 图层 ${i + 1}: ${material.layerName}`);
+        }
+        
+        console.log(`\n✅ 组装完成，共 ${allLayers.length} 个图层`);
+        
+        setProgress(0.9);
+        
+        // ====================================
+        // Step 4: 更新 PreviewStore
+        // ====================================
+        setStatusText('正在准备预览...');
+        
+        const previewStore = usePreviewStore.getState();
+        
+        // 设置背景
+        if (backgroundImageUri) {
+          console.log('🖼️ 设置背景图');
+          previewStore.setBackground({
+            mode: 'image',
+            imageUri: backgroundImageUri,
+            fitMode: 'cover',
+            opacity: 1.0,
+            metadata: {
+              source: backgroundMaterial?.source === 'uploaded' ? 'device' : 'generated',
+              timestamp: Date.now(),
+            },
+          });
+        }
+        
+        // 设置图层
+        usePreviewStore.setState({ layers: allLayers });
+        
+        // 保存生成上下文
+        if (originalPayload) {
+          previewStore.setGenerationContext(originalPayload);
+        }
+        
+        setProgress(1.0);
+        setStatusText('完成！');
+        
+        console.log('✅ PreviewStore 更新完成');
+        console.log(`   背景: ${backgroundImageUri ? '已设置' : '无'}`);
+        console.log(`   图层: ${allLayers.length} 个`);
+        
+        // ====================================
+        // Step 5: 导航到 PreviewScreen
+        // ====================================
+        setTimeout(() => {
+          console.log('🚀 导航到 PreviewScreen');
+          navigation.replace('PreviewScreen', {
+            layerCount: allLayers.length,
+            generationMethod: 'composed',
+            layoutStrategy: 'default',
+            skipSnapshot: true,
+          });
+        }, 500);
+        
+      } catch (error: any) {
+        console.error('❌ 组装失败:', error);
+        
+        let message = '组装画布时出错，请返回重试。';
+        if (axios.isAxiosError(error)) {
+          message = error.response?.data?.error || error.message || message;
+        } else if (error instanceof Error) {
+          message = error.message;
+        }
+        
+        setStatusText('组装失败');
+        Alert.alert('组装失败', message, [
+          {
+            text: '返回编辑页',
+            onPress: () => navigation.goBack(),
+          },
+        ]);
+      }
+    };
+
+    runCompositionGeneration();
+  }, [compositionMode, materialsData, layerPlan, originalPayload, navigation, progressAnim]);
 
   const progressWidth = progressAnim.interpolate({
     inputRange: [0, 1],

@@ -20,6 +20,8 @@ interface MediaUploaderProps {
   config: MediaUploaderConfig;
   value: MediaUploaderSlotState[];
   onChange: (value: MediaUploaderSlotState[]) => void;
+  onSlotClick?: (slotId: string) => void;  // 🔥 点击插槽回调
+  onGenerateAll?: () => void;  // 🔥 一键生成所有素材回调
 }
 
 const DEFAULT_TOGGLE_LABEL = '用户上传';
@@ -30,6 +32,8 @@ const MediaUploader: React.FC<MediaUploaderProps> = ({
   config,
   value = [],
   onChange,
+  onSlotClick,
+  onGenerateAll,
 }) => {
   const slots = useMemo(() => {
     const valueMap = new Map<string, MediaUploaderSlotState>();
@@ -144,9 +148,16 @@ const MediaUploader: React.FC<MediaUploaderProps> = ({
   };
 
   const handleOpenSettings = (slotId: string) => {
+    // 🔥 如果有点击回调，打开详情弹窗
+    if (onSlotClick) {
+      onSlotClick(slotId);
+      return;
+    }
+    
+    // 否则显示原有的提示
     const slot = slots.find(item => item.id === slotId);
     const label = slot?.label ?? '素材';
-    Alert.alert('功能开发中', `“${label}”的详细设置正在设计中。`);
+    Alert.alert('功能开发中', `"${label}"的详细设置正在设计中。`);
   };
 
   const handleDelete = (slotId: string) => {
@@ -182,15 +193,30 @@ const MediaUploader: React.FC<MediaUploaderProps> = ({
     <View>
       <View style={styles.header}>
         {config.title ? <Text style={styles.title}>{config.title}</Text> : null}
-        {config.allowMultiple ? (
-          <TouchableOpacity
-            style={styles.addButton}
-            onPress={handleAddSlot}
-            activeOpacity={0.85}
-          >
-            <Image source={images.icons.add} style={styles.addIcon} />
-          </TouchableOpacity>
-        ) : null}
+        
+        <View style={styles.headerActions}>
+          {/* 🔥 一键生成所有素材按钮 */}
+          {onGenerateAll && (
+            <TouchableOpacity
+              style={styles.generateAllButton}
+              onPress={onGenerateAll}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.generateAllButtonText}>✨ 一键生成</Text>
+            </TouchableOpacity>
+          )}
+          
+          {/* 添加素材按钮 */}
+          {config.allowMultiple && (
+            <TouchableOpacity
+              style={styles.addButton}
+              onPress={handleAddSlot}
+              activeOpacity={0.85}
+            >
+              <Image source={images.icons.add} style={styles.addIcon} />
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       {config.description ? (
@@ -287,6 +313,28 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '500',
     color: '#2F2F2F',
+    flex: 1,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  } as any,
+  generateAllButton: {
+    backgroundColor: '#7667FA',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    shadowColor: '#7667FA',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  generateAllButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#FFFFFF',
   },
   addButton: {
     width: 28,

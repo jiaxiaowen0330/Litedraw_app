@@ -11,6 +11,7 @@ export interface PickedImage {
   type?: string;
   width?: number;
   height?: number;
+  fileSize?: number;
   base64?: string;
 }
 
@@ -56,6 +57,7 @@ const mapAssetToPickedImage = (asset?: Asset): PickedImage | null => {
     type: asset.type ?? undefined,
     width: asset.width ?? undefined,
     height: asset.height ?? undefined,
+    fileSize: asset.fileSize ?? undefined,
     base64: asset.base64 ?? undefined,
   };
 };

@@ -15,12 +15,16 @@ interface DynamicRendererProps {
   config: DynamicLayoutConfig;
   state: Record<string, any>;
   onStateChange: (componentId: string, value: any) => void;
+  onSlotClick?: (slotId: string, componentId: string) => void;  // 点击插槽回调
+  onGenerateAll?: (componentId: string) => void;  // 🔥 一键生成回调
 }
 
 const DynamicRenderer: React.FC<DynamicRendererProps> = ({
   config,
   state,
   onStateChange,
+  onSlotClick,
+  onGenerateAll,
 }) => {
   return (
     <View style={styles.wrapper}>
@@ -39,6 +43,8 @@ const DynamicRenderer: React.FC<DynamicRendererProps> = ({
                 component,
                 state[component.id],
                 value => onStateChange(component.id, value),
+                onSlotClick,
+                onGenerateAll,  // 🔥 传递一键生成回调
               )}
             </View>
           ))}
@@ -54,6 +60,8 @@ const renderComponent = (
   component: ComponentConfig,
   value: any,
   onChange: (value: any) => void,
+  onSlotClick?: (slotId: string, componentId: string) => void,
+  onGenerateAll?: (componentId: string) => void,
 ) => {
   switch (component.type) {
     case 'info':
@@ -112,6 +120,8 @@ const renderComponent = (
           config={component}
           value={value ?? []}
           onChange={onChange}
+          onSlotClick={onSlotClick ? (slotId) => onSlotClick(slotId, component.id) : undefined}
+          onGenerateAll={onGenerateAll ? () => onGenerateAll(component.id) : undefined}
         />
       );
     default:

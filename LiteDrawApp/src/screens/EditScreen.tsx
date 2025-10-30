@@ -9,6 +9,7 @@ import {
   StatusBar,
   Image,
   Alert,
+  Modal,
 } from 'react-native';
 import axios from 'axios';
 import GradientBackground from '../components/GradientBackground';
@@ -21,12 +22,19 @@ import { DynamicLayoutConfig, MediaUploaderSlotState } from '../types/editLayout
 import { usePreviewStore } from '../store/usePreviewStore';
 import { LayerGenerationPlan } from '../utils/layerGeneration';
 import { LIVE_SERVER_BASE_URL } from '../config/api';
+import { MaterialData } from '../types/material';
+import MaterialCard from '../components/material/MaterialCard';
+import { 
+  injectLayerPlanToLayout, 
+  createMaterialFromSlot 
+} from '../utils/materialIntegration';
 
 interface EditScreenRouteParams {
   layoutConfig?: DynamicLayoutConfig;
   generatedPrompt?: string;
   chatHistory?: string;
   selectedOptions?: Record<string, string[]>;
+  layerPlan?: LayerGenerationPlan;  // 🔥 新增：图层计划
   mode?: 'demo' | 'live';
 }
 
@@ -35,10 +43,18 @@ const EditScreen = ({ navigation, route }: any) => {
   const params: EditScreenRouteParams = route?.params ?? {};
 
   const layoutConfigParam = params.layoutConfig;
-  const layoutConfig = useMemo<DynamicLayoutConfig>(
-    () => layoutConfigParam ?? DEMO_LAYOUT_CONFIG,
-    [layoutConfigParam],
-  );
+  
+  // 🔥 注入图层计划到 layoutConfig
+  const layoutConfig = useMemo<DynamicLayoutConfig>(() => {
+    const baseConfig = layoutConfigParam ?? DEMO_LAYOUT_CONFIG;
+    
+    // 如果有图层计划，注入到 media-uploader 组件中
+    if (params.layerPlan) {
+      return injectLayerPlanToLayout(baseConfig, params.layerPlan);
+    }
+    
+    return baseConfig;
+  }, [layoutConfigParam, params.layerPlan]);
 
   const generatedPrompt =
     params.generatedPrompt ??
@@ -63,6 +79,11 @@ const EditScreen = ({ navigation, route }: any) => {
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const hasSyncedUiToStoreRef = useRef(false);
+  
+  // 🔥 素材详情弹窗状态
+  const [materialDetailVisible, setMaterialDetailVisible] = useState(false);
+  const [selectedMaterial, setSelectedMaterial] = useState<MaterialData | null>(null);
+  const [generatingMaterialIds, setGeneratingMaterialIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     setComponentState(initializeState(layoutConfig));
@@ -89,6 +110,414 @@ const EditScreen = ({ navigation, route }: any) => {
       [componentId]: value,
     }));
   }, []);
+  
+  // ============================================================================
+  // 🔥 素材详情弹窗功能
+  // ============================================================================
+  
+  /**
+   * 打开素材详情弹窗
+   */
+  const handleOpenMaterialDetail = useCallback((slotId: string, componentId: string) => {
+    console.log(`🔍 打开素材详情: ${slotId}`);
+    
+    // 从 componentState 中获取该 media-uploader 的状态
+    const uploaderState = componentState[componentId];
+    if (!Array.isArray(uploaderState)) {
+      console.warn('⚠️ 无法获取素材状态');
+      return;
+    }
+    
+    // 查找对应的 slot
+    const slotState = uploaderState.find(s => s.id === slotId);
+    
+    // 查找 slot 的元数据（从 layoutConfig）
+    let slotMetadata: any = null;
+    for (const section of layoutConfig.sections) {
+      for (const component of section.components) {
+        if (component.id === componentId && component.type === 'media-uploader') {
+          const mediaUploader = component as any;
+          const slot = mediaUploader.slots?.find((s: any) => s.id === slotId);
+          if (slot) {
+            slotMetadata = slot.metadata || {};
+            break;
+          }
+        }
+      }
+    }
+    
+    // 创建 MaterialData
+    const material = createMaterialFromSlot(slotId, slotState, slotMetadata);
+    
+    setSelectedMaterial(material);
+    setMaterialDetailVisible(true);
+  }, [componentState, layoutConfig]);
+  
+  /**
+   * 关闭素材详情弹窗
+   */
+  const handleCloseMaterialDetail = useCallback(() => {
+    setMaterialDetailVisible(false);
+    setSelectedMaterial(null);
+  }, []);
+  
+  /**
+   * 更新 media-uploader 中的 slot
+   */
+  const updateSlotInUploader = useCallback((
+    componentId: string, 
+    slotId: string, 
+    updater: (slot: any) => any
+  ) => {
+    setComponentState(prev => {
+      const uploaderState = prev[componentId];
+      if (!Array.isArray(uploaderState)) {
+        return prev;
+      }
+      
+      const newUploaderState = uploaderState.map(slot =>
+        slot.id === slotId ? updater(slot) : slot
+      );
+      
+      return {
+        ...prev,
+        [componentId]: newUploaderState
+      };
+    });
+  }, []);
+  
+  /**
+   * AI生成单个素材（从弹窗中调用）
+   */
+  const handleGenerateSingleMaterial = useCallback(async (material: MaterialData, componentId: string) => {
+    if (!material || !material.prompt) {
+      Alert.alert('无法生成', '缺少提示词信息');
+      return;
+    }
+    
+    console.log(`\n✨ 开始生成素材: ${material.layerName}`);
+    console.log(`   提示词: ${material.prompt.substring(0, 80)}...`);
+    
+    setGeneratingMaterialIds(prev => new Set(prev).add(material.id));
+    
+    try {
+      // 根据图层类型确定生成尺寸
+      const imageSize = material.layerType === 'background' 
+        ? '768x1024'  // 背景层全尺寸
+        : '512x512';   // 主体层小尺寸
+      
+      console.log(`   生成尺寸: ${imageSize}`);
+      
+      const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-image`, {
+        prompt: material.prompt,
+        image_size: imageSize,
+      }, {
+        timeout: 120000,  // 120秒超时
+      });
+      
+      let imageBase64 = response.data.image_base64;
+      const imageUri = imageBase64.startsWith('data:')
+        ? imageBase64
+        : `data:image/png;base64,${imageBase64}`;
+      
+      console.log(`✅ 素材生成成功: ${material.layerName}`);
+      
+      // 更新 media-uploader 的 slot
+      updateSlotInUploader(componentId, material.id, (slot: any) => ({
+        ...slot,
+        uri: imageUri,
+        custom: false,
+        metadata: {
+          ...slot.metadata,
+          generatedAt: Date.now(),
+          originalUri: imageUri,
+        }
+      }));
+      
+      // 更新弹窗中的素材数据
+      if (selectedMaterial?.id === material.id) {
+        setSelectedMaterial(prev => prev ? {
+          ...prev,
+          source: 'generated',
+          uri: imageUri,
+          generationStatus: 'completed',
+        } : null);
+      }
+      
+      Alert.alert('生成成功', `${material.layerName} 已生成`);
+      
+    } catch (error: any) {
+      console.error(`❌ 素材生成失败: ${material.layerName}`, error);
+      
+      const errorMessage = axios.isAxiosError(error)
+        ? error.response?.data?.error || error.message
+        : '生成失败';
+      
+      Alert.alert('生成失败', errorMessage);
+      
+    } finally {
+      setGeneratingMaterialIds(prev => {
+        const next = new Set(prev);
+        next.delete(material.id);
+        return next;
+      });
+    }
+  }, [updateSlotInUploader, selectedMaterial]);
+  
+  /**
+   * 上传素材（从弹窗中调用）
+   */
+  const handleUploadMaterial = useCallback(async (material: MaterialData, componentId: string) => {
+    console.log(`📤 上传素材: ${material.id}`);
+    
+    try {
+      const { pickImageFromLibrary } = await import('../utils/imagePicker');
+      
+      const image = await pickImageFromLibrary({
+        mediaType: 'photo',
+        includeBase64: false,
+        quality: 0.9,
+        maxWidth: 2048,
+        maxHeight: 2048,
+      });
+      
+      if (!image?.uri) {
+        console.log('用户取消了图片选择');
+        return;
+      }
+      
+      console.log(`✅ 图片已选择: ${image.fileName}, ${image.width}x${image.height}`);
+      
+      // 更新 media-uploader 的 slot
+      updateSlotInUploader(componentId, material.id, (slot: any) => ({
+        ...slot,
+        uri: image.uri,
+        custom: true,  // 标记为用户上传
+        metadata: {
+          ...slot.metadata,
+          width: image.width,
+          height: image.height,
+          fileSize: image.fileSize,
+          fileName: image.fileName,
+          uploadedAt: Date.now(),
+        }
+      }));
+      
+      // 更新弹窗中的素材数据
+      if (selectedMaterial?.id === material.id) {
+        setSelectedMaterial(prev => prev ? {
+          ...prev,
+          source: 'uploaded',
+          uri: image.uri,
+          generationStatus: 'completed',
+        } : null);
+      }
+      
+      Alert.alert('上传成功', `素材已更新`);
+      
+    } catch (error) {
+      console.error('上传素材失败:', error);
+      Alert.alert('上传失败', '请重试');
+    }
+  }, [updateSlotInUploader, selectedMaterial]);
+  
+  /**
+   * 移除背景（抠图）
+   */
+  const handleRemoveBackground = useCallback(async (material: MaterialData, componentId: string) => {
+    if (!material || !material.uri) {
+      Alert.alert('无法抠图', '该素材尚未生成');
+      return;
+    }
+    
+    if (material.hasTransparentBg) {
+      Alert.alert('提示', '该素材已经抠图过了');
+      return;
+    }
+    
+    console.log(`\n🎨 开始抠图: ${material.layerName}`);
+    
+    setGeneratingMaterialIds(prev => new Set(prev).add(material.id));
+    
+    try {
+      // 提取 base64 数据
+      const base64Data = material.uri.includes(',')
+        ? material.uri.split(',')[1]
+        : material.uri;
+      
+      console.log(`   调用抠图接口...`);
+      
+      const response = await axios.post(`${LIVE_SERVER_BASE_URL}/remove-background`, {
+        image_base64: base64Data,
+      }, {
+        timeout: 60000,  // 60秒超时
+      });
+      
+      const transparentBase64 = response.data.image_base64;
+      const transparentUri = transparentBase64.startsWith('data:')
+        ? transparentBase64
+        : `data:image/png;base64,${transparentBase64}`;
+      
+      console.log(`✅ 抠图完成: ${material.layerName}`);
+      
+      // 更新 media-uploader 的 slot
+      updateSlotInUploader(componentId, material.id, (slot: any) => ({
+        ...slot,
+        uri: transparentUri,
+        metadata: {
+          ...slot.metadata,
+          hasTransparentBg: true,
+          originalUri: slot.metadata?.originalUri || material.uri,
+        }
+      }));
+      
+      // 更新弹窗中的素材数据
+      if (selectedMaterial?.id === material.id) {
+        setSelectedMaterial(prev => prev ? {
+          ...prev,
+          uri: transparentUri,
+          hasTransparentBg: true,
+        } : null);
+      }
+      
+      Alert.alert('成功', '背景已移除');
+      
+    } catch (error: any) {
+      console.error(`❌ 抠图失败: ${material.layerName}`, error);
+      
+      const errorMessage = axios.isAxiosError(error)
+        ? error.response?.data?.error || error.message
+        : '抠图失败';
+      
+      Alert.alert('抠图失败', errorMessage);
+      
+    } finally {
+      setGeneratingMaterialIds(prev => {
+        const next = new Set(prev);
+        next.delete(material.id);
+        return next;
+      });
+    }
+  }, [updateSlotInUploader, selectedMaterial]);
+  
+  /**
+   * 切换素材启用状态
+   */
+  const handleToggleMaterialEnabled = useCallback((material: MaterialData, componentId: string) => {
+    updateSlotInUploader(componentId, material.id, (slot: any) => ({
+      ...slot,
+      enabled: !slot.enabled
+    }));
+    
+    // 更新弹窗中的素材数据
+    if (selectedMaterial?.id === material.id) {
+      setSelectedMaterial(prev => prev ? {
+        ...prev,
+        enabled: !prev.enabled
+      } : null);
+    }
+  }, [updateSlotInUploader, selectedMaterial]);
+  
+  /**
+   * 一键生成所有素材
+   */
+  const handleGenerateAllMaterials = useCallback(async (componentId: string) => {
+    console.log(`\n🚀 一键生成所有素材: ${componentId}`);
+    
+    // 从 componentState 获取素材列表
+    const uploaderState = componentState[componentId];
+    if (!Array.isArray(uploaderState)) {
+      Alert.alert('错误', '无法获取素材列表');
+      return;
+    }
+    
+    // 查找所有待生成的素材
+    const pendingSlots = uploaderState.filter(slot => !slot.uri && slot.metadata?.prompt);
+    
+    if (pendingSlots.length === 0) {
+      Alert.alert('提示', '所有素材已生成完成');
+      return;
+    }
+    
+    console.log(`   待生成素材: ${pendingSlots.length} 个`);
+    pendingSlots.forEach((slot, i) => {
+      console.log(`   - [${i + 1}] ${slot.label}`);
+    });
+    
+    Alert.alert(
+      '批量生成',
+      `将并行生成 ${pendingSlots.length} 个素材，预计耗时 ${pendingSlots.length * 12} 秒`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '开始生成',
+          onPress: async () => {
+            try {
+              // 并行生成所有素材
+              const generatePromises = pendingSlots.map(async (slot) => {
+                const slotId = slot.id;
+                const prompt = slot.metadata?.prompt;
+                const layerType = slot.metadata?.layerType || 'subject';
+                
+                if (!prompt) return;
+                
+                setGeneratingMaterialIds(prev => new Set(prev).add(slotId));
+                
+                try {
+                  const imageSize = layerType === 'background' ? '768x1024' : '512x512';
+                  
+                  console.log(`   ✨ 生成 ${slot.label}...`);
+                  
+                  const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-image`, {
+                    prompt: prompt,
+                    image_size: imageSize,
+                  }, {
+                    timeout: 120000,
+                  });
+                  
+                  let imageBase64 = response.data.image_base64;
+                  const imageUri = imageBase64.startsWith('data:')
+                    ? imageBase64
+                    : `data:image/png;base64,${imageBase64}`;
+                  
+                  // 更新 slot
+                  updateSlotInUploader(componentId, slotId, (s: any) => ({
+                    ...s,
+                    uri: imageUri,
+                    custom: false,
+                    metadata: {
+                      ...s.metadata,
+                      generatedAt: Date.now(),
+                      originalUri: imageUri,
+                    }
+                  }));
+                  
+                  console.log(`   ✅ ${slot.label} 生成完成`);
+                  
+                } catch (error) {
+                  console.error(`   ❌ ${slot.label} 生成失败:`, error);
+                } finally {
+                  setGeneratingMaterialIds(prev => {
+                    const next = new Set(prev);
+                    next.delete(slotId);
+                    return next;
+                  });
+                }
+              });
+              
+              await Promise.all(generatePromises);
+              
+              console.log('✅ 批量生成完成');
+              Alert.alert('完成', '所有素材已生成');
+              
+            } catch (error) {
+              console.error('批量生成失败:', error);
+            }
+          }
+        }
+      ]
+    );
+  }, [componentState, updateSlotInUploader]);
 
   const compilePayload = useCallback(
     () => ({
@@ -181,44 +610,85 @@ const EditScreen = ({ navigation, route }: any) => {
     setIsSubmitting(true);
 
     try {
-      // 准备分层分析请求数据
-      const analysisPayload = {
-        chat_history: chatHistory || '',
-        selected_options: selectedOptionsFromChat,
-        ui_state: payload.uiState || {},
-      };
-
-      console.log('📊 正在请求图层分析...');
-      console.log('分析参数:', analysisPayload);
-
-      // 调用分层分析接口
-      const response = await axios.post<LayerGenerationPlan>(
-        `${LIVE_SERVER_BASE_URL}/analyze-layer-plan`,
-        analysisPayload,
-        {
-          headers: { 'Content-Type': 'application/json' },
-          timeout: 60000, // 60 秒超时
+      console.log('\n📦 开始生成预览');
+      
+      // 🔥 新流程：收集素材数据
+      if (params.layerPlan) {
+        console.log('🎨 使用新的素材组装流程');
+        
+        // 从 componentState 中提取素材数据
+        const componentId = findMediaUploaderComponentId();
+        if (!componentId) {
+          throw new Error('未找到素材库组件');
         }
-      );
+        
+        const uploaderState = componentState[componentId];
+        if (!Array.isArray(uploaderState)) {
+          throw new Error('无法获取素材数据');
+        }
+        
+        console.log(`   素材数量: ${uploaderState.length}`);
+        uploaderState.forEach((slot, i) => {
+          console.log(`   - [${i + 1}] ${slot.label}: ${slot.uri ? '已准备' : '待处理'}`);
+        });
+        
+        // 提取素材收集数据
+        const { materialToCollectionData } = await import('../types/material');
+        const { extractMaterialsFromUploader } = await import('../utils/materialIntegration');
+        
+        const materials = extractMaterialsFromUploader(uploaderState);
+        const materialsCollectionData = materials.map(m => materialToCollectionData(m));
+        
+        console.log(`✅ 素材数据收集完成，共 ${materialsCollectionData.length} 个`);
+        
+        // 导航到 LoadingScreen，传递素材数据
+        navigation.navigate('LoadingScreen', {
+          autoNavigate: false,
+          statusText: '正在生成背景图...',
+          compositionMode: true,  // 🔥 标记为组装模式
+          layerPlan: params.layerPlan,
+          materialsData: materialsCollectionData,
+          originalPayload: payload,
+        });
+        
+      } else {
+        // 🔴 旧流程：重新分析图层（兼容没有图层计划的情况）
+        console.log('⚠️ 没有图层计划，使用旧流程');
+        
+        const analysisPayload = {
+          chat_history: chatHistory || '',
+          selected_options: selectedOptionsFromChat,
+          ui_state: payload.uiState || {},
+        };
 
-      const layerPlan = response.data;
+        console.log('📊 正在请求图层分析...');
 
-      console.log('✅ 图层分析完成');
-      console.log(`预计生成 ${layerPlan.estimated_layers} 个图层`);
-      console.log(`预计耗时 ${layerPlan.estimated_time_seconds} 秒`);
+        const response = await axios.post<LayerGenerationPlan>(
+          `${LIVE_SERVER_BASE_URL}/analyze-layer-plan`,
+          analysisPayload,
+          {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: 60000,
+          }
+        );
 
-      // 导航到 LoadingScreen，传递图层计划
-      navigation.navigate('LoadingScreen', {
-        autoNavigate: false,
-        statusText: '正在分析图层计划...',
-        layerPlan: layerPlan,
-        originalPayload: payload,
-      });
+        const layerPlan = response.data;
+
+        console.log('✅ 图层分析完成');
+        console.log(`预计生成 ${layerPlan.estimated_layers} 个图层`);
+
+        navigation.navigate('LoadingScreen', {
+          autoNavigate: false,
+          statusText: '正在分析图层计划...',
+          layerPlan: layerPlan,
+          originalPayload: payload,
+        });
+      }
 
     } catch (error: any) {
-      console.error('图层分析失败:', error);
+      console.error('❌ 生成失败:', error);
       
-      let errorMessage = '无法分析图层计划，请稍后重试。';
+      let errorMessage = '生成失败，请稍后重试。';
       
       if (axios.isAxiosError(error)) {
         if (error.code === 'ECONNABORTED') {
@@ -230,6 +700,8 @@ const EditScreen = ({ navigation, route }: any) => {
         } else if (error.request) {
           errorMessage = '无法连接到服务器，请检查网络或服务器状态。';
         }
+      } else if (error instanceof Error) {
+        errorMessage = error.message;
       }
       
       Alert.alert('生成失败', errorMessage);
@@ -329,6 +801,8 @@ const EditScreen = ({ navigation, route }: any) => {
             config={layoutConfig}
             state={componentState}
             onStateChange={handleComponentChange}
+            onSlotClick={params.layerPlan ? handleOpenMaterialDetail : undefined}
+            onGenerateAll={params.layerPlan ? handleGenerateAllMaterials : undefined}
           />
         </ScrollView>
 
@@ -349,8 +823,83 @@ const EditScreen = ({ navigation, route }: any) => {
           </GradientButton>
         </View>
       </SafeAreaView>
+      
+      {/* 🔥 素材详情弹窗 */}
+      <Modal
+        visible={materialDetailVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={handleCloseMaterialDetail}
+      >
+        <TouchableOpacity 
+          style={styles.modalBackdrop}
+          activeOpacity={1}
+          onPress={handleCloseMaterialDetail}
+        >
+          <View style={styles.modalContainer} onStartShouldSetResponder={() => true}>
+            <View style={styles.modalContent}>
+              {/* 弹窗标题栏 */}
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>素材详情</Text>
+                <TouchableOpacity onPress={handleCloseMaterialDetail}>
+                  <Text style={styles.modalCloseButton}>✕</Text>
+                </TouchableOpacity>
+              </View>
+              
+              {/* MaterialCard 内容 */}
+              {selectedMaterial && (
+                <ScrollView showsVerticalScrollIndicator={false}>
+                  <MaterialCard
+                    material={selectedMaterial}
+                    onUpload={() => {
+                      // 查找 componentId（假设第一个 media-uploader）
+                      const componentId = findMediaUploaderComponentId();
+                      if (componentId) {
+                        handleUploadMaterial(selectedMaterial, componentId);
+                      }
+                    }}
+                    onGenerate={() => {
+                      const componentId = findMediaUploaderComponentId();
+                      if (componentId) {
+                        handleGenerateSingleMaterial(selectedMaterial, componentId);
+                      }
+                    }}
+                    onRemoveBackground={() => {
+                      const componentId = findMediaUploaderComponentId();
+                      if (componentId) {
+                        handleRemoveBackground(selectedMaterial, componentId);
+                      }
+                    }}
+                    onToggleEnabled={() => {
+                      const componentId = findMediaUploaderComponentId();
+                      if (componentId) {
+                        handleToggleMaterialEnabled(selectedMaterial, componentId);
+                      }
+                    }}
+                    isGenerating={generatingMaterialIds.has(selectedMaterial.id)}
+                  />
+                </ScrollView>
+              )}
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </GradientBackground>
   );
+  
+  // ============================================================================
+  // 辅助函数：查找 media-uploader 组件ID
+  // ============================================================================
+  function findMediaUploaderComponentId(): string | null {
+    for (const section of layoutConfig.sections) {
+      for (const component of section.components) {
+        if (component.type === 'media-uploader') {
+          return component.id;
+        }
+      }
+    }
+    return null;
+  }
 };
 
 const initializeState = (config: DynamicLayoutConfig): Record<string, any> => {
@@ -647,6 +1196,43 @@ const styles = StyleSheet.create({
   },
   generateButtonTextDisabled: {
     color: '#E0E0E0',
+  },
+  // 🔥 素材详情弹窗样式
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalContainer: {
+    backgroundColor: 'transparent',
+  },
+  modalContent: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingTop: 8,
+    paddingBottom: 32,
+    paddingHorizontal: 20,
+    maxHeight: '85%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+    marginBottom: 16,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#1F2937',
+  },
+  modalCloseButton: {
+    fontSize: 28,
+    color: '#9CA3AF',
+    fontWeight: '300',
   },
 });
 

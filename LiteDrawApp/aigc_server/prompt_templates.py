@@ -21,7 +21,7 @@ FALLBACK_LAYOUT_CONFIG = {
                     "title": "素材库",
                     "description": "管理与当前创意相关的参考图像或品牌素材。",
                     "allowMultiple": True,
-                    "uploadToggleLabel": "启用素材上传",
+                    "uploadToggleLabel": "启用此素材",
                     "placeholderLabel": "拖拽或点击上传图片",
                     "addButtonLabel": "添加更多素材",
                     "slots": [

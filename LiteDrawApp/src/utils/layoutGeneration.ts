@@ -25,7 +25,7 @@ export const FALLBACK_LAYOUT_CONFIG: DynamicLayoutConfig = {
           title: '素材库',
           description: '管理品牌素材、风格灵感或场景参考图。',
           allowMultiple: true,
-          uploadToggleLabel: '启用素材上传',
+          uploadToggleLabel: '启用此素材',
           placeholderLabel: '点击或拖拽上传图片',
           addButtonLabel: '添加更多素材',
           slots: [

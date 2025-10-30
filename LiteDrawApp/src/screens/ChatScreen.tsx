@@ -394,26 +394,44 @@ Based on all this information, generate the final, detailed text-to-image prompt
           generatedPrompt: DEMO_FINAL_PROMPT,
           chatHistory,
           selectedOptions,
+          layerPlan: undefined,  // Demo模式暂不使用图层计划
           mode: 'demo',
         });
         return;
       }
 
-      const layoutResult = await fetchLayoutConfiguration(
-        prompt,
-        chatHistory,
-        selectedOptions,
-      );
+      // 🔥 关键改动：并行调用两个接口
+      console.log('🚀 并行请求：生成编辑界面 + 分析图层计划');
+      
+      const [layoutResult, layerPlanResult] = await Promise.all([
+        // 接口1: 生成编辑界面
+        fetchLayoutConfiguration(prompt, chatHistory, selectedOptions),
+        
+        // 接口2: 分析图层计划
+        axios.post(`${LIVE_SERVER_BASE_URL}/analyze-layer-plan`, {
+          chat_history: chatHistory,
+          selected_options: selectedOptions,
+          ui_state: {},  // 初始UI状态为空
+        }).catch(error => {
+          console.warn('⚠️ 图层分析失败，将使用空计划:', error.message);
+          return { data: null };  // 返回空数据，不阻塞流程
+        })
+      ]);
+
+      console.log('✅ 并行请求完成');
+      console.log(`  - 布局配置: ${layoutResult.layoutConfig ? '成功' : '失败'}`);
+      console.log(`  - 图层计划: ${layerPlanResult.data ? `${layerPlanResult.data.estimated_layers}个图层` : '未获取'}`);
 
       navigation.replace('EditScreen', {
         layoutConfig: layoutResult.layoutConfig,
         generatedPrompt: layoutResult.textResponse,
         chatHistory,
         selectedOptions,
+        layerPlan: layerPlanResult.data,  // 🔥 新增：传递图层计划
         mode: 'live',
       });
     } catch (error) {
-      console.error('Error generating final prompt:', error);
+      console.error('Error generating:', error);
 
       const fallbackResult = buildLocalFallbackResult('生成界面失败，已使用默认布局。');
 
@@ -422,6 +440,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
         generatedPrompt: fallbackResult.textResponse,
         chatHistory,
         selectedOptions,
+        layerPlan: undefined,  // 失败时不传递图层计划
         mode: 'live',
       });
     } finally {
