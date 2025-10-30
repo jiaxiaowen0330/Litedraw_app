@@ -139,6 +139,26 @@ python3 aigc-openai-server.py
   }
   ```
 
+### 5. 背景移除（抠图）⭐ 新增
+- **端点**: `POST /remove-background`
+- **功能**: 移除图片背景，生成透明PNG
+- **依赖**: `pip install rembg pillow`
+- **请求体**: 
+  ```json
+  {
+    "image_base64": "base64编码的图片"
+  }
+  ```
+- **响应**: 
+  ```json
+  {
+    "image_base64": "透明背景的PNG图片（base64）",
+    "original_size": [512, 512],
+    "processed_size": [512, 512]
+  }
+  ```
+- **详细说明**: 见 [透明背景功能说明.md](./透明背景功能说明.md)
+
 ## 🧪 测试服务器
 
 使用内置的测试工具检查服务器是否正常运行:

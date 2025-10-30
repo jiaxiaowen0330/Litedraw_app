@@ -160,6 +160,10 @@ export function parseAspectRatio(aspectRatio: string): number {
  * 2. 转换为前端的预览图层对象（绝对坐标）
  * 3. 自动处理坐标转换和元数据
  * 
+ * ⚠️ 注意：当前已禁用AI返回的自动布局坐标
+ * 所有图层统一使用默认居中位置(0.5, 0.5)和标准缩放(1.0)
+ * 用户可以在预览界面手动调整图层位置
+ * 
  * @param task - 图层生成任务（来自后端）
  * @param imageUri - 生成的图片 URI（base64 或 URL）
  * @param canvasWidth - 画布宽度（像素）
@@ -172,10 +176,20 @@ export function createLayerFromPlan(
   canvasWidth: number,
   canvasHeight: number
 ): PreviewImageLayer {
+  // ⚠️ 临时禁用AI返回的坐标，统一使用默认居中位置
+  // 原因：需要先优化其他功能，之后再完善自动布局算法
+  // 
+  // 使用默认坐标替代AI返回的坐标:
+  // - 相对坐标: (0.5, 0.5) = 居中
+  // - 缩放: 1.0 = 原始大小
+  const defaultRelativeX = 0.2;
+  const defaultRelativeY = 0.2;
+  const defaultScale = 1.0;
+
   // 转换相对坐标为绝对坐标
   const absolutePos = relativeToAbsolute(
-    task.placement.x,
-    task.placement.y,
+    defaultRelativeX,   // 使用默认值，不使用 task.placement.x
+    defaultRelativeY,   // 使用默认值，不使用 task.placement.y
     canvasWidth,
     canvasHeight
   );
@@ -184,7 +198,7 @@ export function createLayerFromPlan(
   const transform: PreviewTransform = {
     x: absolutePos.x,
     y: absolutePos.y,
-    scale: task.placement.scale,
+    scale: defaultScale,  // 使用默认值，不使用 task.placement.scale
     rotation: 0,  // 默认无旋转
   };
 
@@ -198,15 +212,23 @@ export function createLayerFromPlan(
     locked: false,
     hidden: false,
     transform: transform,
-    opacity: task.placement.opacity,
+    opacity: 1.0,  // 使用固定透明度，不使用 task.placement.opacity
     zIndex: task.order,
     createdAt: Date.now(),
     updatedAt: Date.now(),
     metadata: {
-      // 保存原始相对坐标，用于画布尺寸变化时重新计算
+      // 保存实际使用的相对坐标（当前为默认值）
+      // 注意：这里保存的是默认值，不是AI返回的值
       relativePosition: {
+        x: defaultRelativeX,  // 保存实际使用的默认值
+        y: defaultRelativeY,  // 保存实际使用的默认值
+      },
+      // 保存AI返回的原始坐标（供将来启用自动布局时参考）
+      aiSuggestedPosition: {
         x: task.placement.x,
         y: task.placement.y,
+        scale: task.placement.scale,
+        opacity: task.placement.opacity,
       },
       // 图层类型
       layerType: task.layer_type,

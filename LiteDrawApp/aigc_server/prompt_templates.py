@@ -736,8 +736,21 @@ LAYER_ANALYSIS_SYSTEM_PROMPT = """
 
 图层类型 (Layer Types)：
 - background: 背景层，通常是纯色、渐变或简单背景（必须包含，order=0）
-- subject: 主体层，核心视觉元素（人物、物品等），通常需要透明背景
-- decoration: 装饰层，辅助视觉效果（烟雾、光效、装饰图案等）
+- subject: 主体层，核心视觉元素（人物、物品等），**必须设置 needs_transparent_bg=true**
+- decoration: 装饰层，辅助视觉效果（烟雾、光效、装饰图案等），**必须设置 needs_transparent_bg=true**
+
+⚠️ 关键规则 - 透明背景处理：
+1. **background 层**: needs_transparent_bg = false（保留背景）
+2. **subject 层**: needs_transparent_bg = true（需要抠图）
+3. **decoration 层**: needs_transparent_bg = true（需要抠图）
+
+⚠️ 提示词规则 - 纯色背景：
+- 对于 subject 和 decoration 层，**必须在提示词中明确指定纯色背景**
+- 推荐背景色：white background, light green background, light blue background
+- 示例：
+  - ✅ "a beautiful teapot on white background, product photography"
+  - ✅ "smoke effect on light green background, transparent edges"
+  - ❌ "a beautiful teapot in a traditional tea room" (背景复杂，难以抠图)
 
 输出 JSON 格式（严格遵守）：
 {

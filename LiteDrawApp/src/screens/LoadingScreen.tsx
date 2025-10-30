@@ -21,7 +21,8 @@ import {
 } from '../utils/layerGeneration';
 import { PreviewImageLayer } from '../types/preview';
 
-const LIVE_SERVER_BASE_URL = 'http://10.162.249.143:5001';
+// const LIVE_SERVER_BASE_URL = 'http://10.162.249.143:5001';  // 本地服务器
+const LIVE_SERVER_BASE_URL = 'http://60.205.2.116:5001';  // 线上服务器
 
 interface GenerationPipelineParams {
   promptForLLM: string;
@@ -330,12 +331,47 @@ const LoadingScreen = ({ navigation, route }: any) => {
               }
             );
 
-            const imageBase64: string | undefined = imageResponse.data?.image_base64;
+            let imageBase64: string | undefined = imageResponse.data?.image_base64;
             if (!imageBase64) {
               throw new Error(`图层 ${task.layer_name} 生成失败：未返回图像数据`);
             }
 
             console.log(`  ✅ 生成成功，base64 长度: ${imageBase64.length}`);
+
+            // 🎨 关键步骤：对非背景图层进行背景移除
+            if (task.layer_type !== 'background' && task.generation_params?.needs_transparent_bg) {
+              console.log(`  🔄 开始移除背景（${task.layer_name}）...`);
+              setStatusText(`正在处理 ${task.layer_name} 的透明背景... (${i + 1}/${totalLayers})`);
+              
+              try {
+                const removeBgResponse = await axios.post(
+                  `${LIVE_SERVER_BASE_URL}/remove-background`,
+                  {
+                    image_base64: imageBase64,  // 传递不带前缀的 base64
+                  },
+                  {
+                    timeout: 60000, // 60 秒超时（抠图可能需要时间）
+                  }
+                );
+
+                const transparentImageBase64 = removeBgResponse.data?.image_base64;
+                if (transparentImageBase64) {
+                  imageBase64 = transparentImageBase64;
+                  console.log(`  ✅ 背景移除完成，新 base64 长度: ${imageBase64.length}`);
+                  
+                  // 检查是否有警告（例如 rembg 未安装）
+                  if (removeBgResponse.data?.warning) {
+                    console.warn(`  ⚠️ 抠图警告: ${removeBgResponse.data.warning}`);
+                  }
+                } else {
+                  console.warn(`  ⚠️ 背景移除失败，使用原图`);
+                }
+              } catch (removeBgError: any) {
+                console.error(`  ❌ 背景移除失败:`, removeBgError.message);
+                console.warn(`  ⚠️ 继续使用原图（带背景）`);
+                // 不抛出错误，继续使用原图
+              }
+            }
 
             // 转换为完整的 data URI 格式
             const imageDataUri = imageBase64.startsWith('data:')

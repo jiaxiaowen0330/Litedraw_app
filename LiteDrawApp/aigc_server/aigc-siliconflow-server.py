@@ -41,8 +41,8 @@ IMAGE_API_URL = 'https://api.siliconflow.cn/v1/images/generations'
 CHAT_API_URL = 'https://api.siliconflow.cn/v1/chat/completions'
 
 # 模型配置
-DEFAULT_TEXT_MODEL = os.getenv('SILICONFLOW_TEXT_MODEL', 'Qwen/Qwen2.5-7B-Instruct')
-DEFAULT_IMAGE_MODEL = os.getenv('SILICONFLOW_IMAGE_MODEL', 'Kwai-Kolors/Kolors')
+DEFAULT_TEXT_MODEL = os.getenv('SILICONFLOW_TEXT_MODEL', 'Tongyi-Zhiwen/QwenLong-L1-32B')
+DEFAULT_IMAGE_MODEL = os.getenv('SILICONFLOW_IMAGE_MODEL', 'Qwen/Qwen-Image')
 
 # 默认图片尺寸
 DEFAULT_IMAGE_SIZE = os.getenv('SILICONFLOW_IMAGE_SIZE', '1024x1024')
@@ -650,6 +650,100 @@ def analyze_layer_plan_handler():
             'success': False,
             'error': f'处理失败: {str(e)}'
         }), 500
+
+
+# ===================================
+# 接口 5: 背景移除（抠图）
+# ===================================
+
+@app.route('/remove-background', methods=['POST'])
+def remove_background_handler():
+    """
+    背景移除接口
+    
+    接收 base64 编码的图片，返回移除背景后的透明图片
+    使用 rembg 库进行本地处理，无需外部 API
+    
+    请求格式:
+    {
+        "image_base64": "base64编码的图片数据（不含data:image前缀）"
+    }
+    
+    响应格式:
+    {
+        "image_base64": "移除背景后的透明PNG图片（base64编码）",
+        "original_size": [width, height],
+        "processed_size": [width, height]
+    }
+    """
+    try:
+        data = request.get_json() or {}
+        image_base64 = data.get('image_base64', '')
+        
+        if not image_base64:
+            return jsonify({'error': '请提供 image_base64 字段'}), 400
+        
+        print(f"收到背景移除请求，base64 长度: {len(image_base64)}")
+        
+        # 检查是否安装了 rembg
+        try:
+            from rembg import remove
+            from PIL import Image
+        except ImportError:
+            print("❌ 未安装 rembg 库，使用简单透明处理")
+            # 如果没有 rembg，返回原图（临时方案）
+            return jsonify({
+                'image_base64': image_base64,
+                'warning': 'rembg not installed, returning original image',
+                'original_size': [0, 0],
+                'processed_size': [0, 0]
+            })
+        
+        # 解码 base64
+        import base64
+        from io import BytesIO
+        
+        # 移除可能的 data URI 前缀
+        if ',' in image_base64:
+            image_base64 = image_base64.split(',', 1)[1]
+        
+        image_data = base64.b64decode(image_base64)
+        
+        # 加载图片
+        input_image = Image.open(BytesIO(image_data))
+        original_size = input_image.size
+        
+        print(f"原始图片尺寸: {original_size}")
+        print("开始移除背景...")
+        
+        # 使用 rembg 移除背景
+        output_image = remove(input_image)
+        
+        # 确保输出是 RGBA 模式（支持透明）
+        if output_image.mode != 'RGBA':
+            output_image = output_image.convert('RGBA')
+        
+        processed_size = output_image.size
+        print(f"处理后图片尺寸: {processed_size}")
+        
+        # 转换为 base64
+        output_buffer = BytesIO()
+        output_image.save(output_buffer, format='PNG')
+        output_base64 = base64.b64encode(output_buffer.getvalue()).decode('utf-8')
+        
+        print(f"✅ 背景移除完成，输出 base64 长度: {len(output_base64)}")
+        
+        return jsonify({
+            'image_base64': output_base64,
+            'original_size': list(original_size),
+            'processed_size': list(processed_size)
+        })
+        
+    except Exception as e:
+        print(f"❌ 背景移除失败: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': f'背景移除失败: {str(e)}'}), 500
 
 
 # ===================================
