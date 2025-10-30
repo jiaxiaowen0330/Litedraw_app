@@ -21,6 +21,7 @@ import {
 } from '../utils/layerGeneration';
 import { PreviewImageLayer } from '../types/preview';
 import { LIVE_SERVER_BASE_URL } from '../config/api';
+import { images } from '../assets/images';
 
 interface GenerationPipelineParams {
   promptForLLM: string;
@@ -67,8 +68,9 @@ const LoadingScreen = ({ navigation, route }: any) => {
   const pipeline: GenerationPipelineParams | undefined = params.pipeline;
   const layerPlan: LayerGenerationPlan | undefined = params.layerPlan;
   const originalPayload = params.originalPayload;
-  const compositionMode = params.compositionMode || false;  // 🔥 新增：组装模式
-  const materialsData = params.materialsData || [];  // 🔥 新增：素材数据
+  const compositionMode = params.compositionMode || false;  // 🔥 组装模式
+  const materialsData = params.materialsData || [];  // 🔥 素材数据
+  const isDemo = params.isDemo || false;  // 🔥 新增：demo标记
 
   const [statusText, setStatusText] = useState<string>(
     params.statusText ?? '正在为您的创意生成专属界面',
@@ -562,22 +564,34 @@ const LoadingScreen = ({ navigation, route }: any) => {
         
         // 如果背景素材没有准备好，生成一个
         if (!backgroundImageUri && backgroundTask) {
-          console.log('🖼️ 背景层未准备，开始生成...');
-          
-          const imageSize = '768x1024';
-          const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-image`, {
-            prompt: backgroundTask.prompt,
-            image_size: imageSize,
-          }, {
-            timeout: 120000,
-          });
-          
-          const imageBase64 = response.data.image_base64;
-          backgroundImageUri = imageBase64.startsWith('data:')
-            ? imageBase64
-            : `data:image/png;base64,${imageBase64}`;
-          
-          console.log('✅ 背景层生成完成');
+          if (isDemo) {
+            // 🎭 Demo模式：使用示例图片
+            console.log('🎭 Demo模式：使用示例背景');
+            const { Image: RNImage } = await import('react-native');
+            backgroundImageUri = RNImage.resolveAssetSource(images.examples.generatedImage).uri;
+            
+            // 模拟生成延迟
+            await new Promise(resolve => setTimeout(resolve, 800));
+            console.log('✅ 示例背景已加载');
+          } else {
+            // 真实模式：调用API生成
+            console.log('🖼️ 背景层未准备，开始生成...');
+            
+            const imageSize = '768x1024';
+            const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-image`, {
+              prompt: backgroundTask.prompt,
+              image_size: imageSize,
+            }, {
+              timeout: 120000,
+            });
+            
+            const imageBase64 = response.data.image_base64;
+            backgroundImageUri = imageBase64.startsWith('data:')
+              ? imageBase64
+              : `data:image/png;base64,${imageBase64}`;
+            
+            console.log('✅ 背景层生成完成');
+          }
         } else if (backgroundImageUri) {
           console.log('✅ 背景层已准备好');
         }

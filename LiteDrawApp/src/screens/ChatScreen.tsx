@@ -23,6 +23,15 @@ import {
   DEMO_INITIAL_USER_PROMPT,
   DEMO_LAYOUT_CONFIG,
 } from '../demo/demoData';
+import {
+  DEMO_V2_INITIAL_USER_PROMPT,
+  DEMO_V2_FORM_PAYLOAD,
+  DEMO_V2_FOLLOWUP_RESPONSE,
+  DEMO_V2_LAYOUT_CONFIG,
+  DEMO_V2_LAYER_PLAN,
+  DEMO_V2_GENERATED_PROMPT,
+  DEMO_V2_SELECTED_OPTIONS,
+} from '../demo/demoDataV2';
 import { DynamicLayoutConfig } from '../types/editLayout';
 import {
   normalizeLayoutResponse,
@@ -117,7 +126,7 @@ const ChatScreen = ({ navigation }: any) => {
     user: { _id: 2, name: 'Bot' },
   }), []);
 
-  const [inputText, setInputText] = useState(demoMode ? DEMO_INITIAL_USER_PROMPT : '');
+  const [inputText, setInputText] = useState(demoMode ? DEMO_V2_INITIAL_USER_PROMPT : '');
   
   // Prompts for the LLM
   const FORM_GENERATION_PROMPT = `You are an AI assistant for a text-to-image application. Your task is to understand a user's initial, often vague, request and help them clarify it by generating a multiple-choice form.
@@ -183,7 +192,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
     (nextDemoMode: boolean) => {
       setMessages([createWelcomeMessage()]);
       setSelectedOptions({});
-      setInputText(nextDemoMode ? DEMO_INITIAL_USER_PROMPT : '');
+      setInputText(nextDemoMode ? DEMO_V2_INITIAL_USER_PROMPT : '');
     },
     [createWelcomeMessage],
   );
@@ -245,19 +254,19 @@ Based on all this information, generate the final, detailed text-to-image prompt
     if (isFirstUserMessage) {
       const newBotMessage: IMessage = {
         _id: Math.random(),
-        text: DEMO_FORM_PAYLOAD.text_response,
+        text: DEMO_V2_FORM_PAYLOAD.text_response,
         createdAt: new Date(),
         user: { _id: 2, name: 'Bot' },
-        form: DEMO_FORM_PAYLOAD.form,
+        form: DEMO_V2_FORM_PAYLOAD.form,
       };
-      setSelectedOptions({});
+      setSelectedOptions({}); // 清空选择
       setMessages([...updatedMessages, newBotMessage]);
       return;
     }
 
     const followUpBotMessage: IMessage = {
       _id: Math.random(),
-      text: DEMO_FOLLOWUP_RESPONSE.text_response,
+      text: DEMO_V2_FOLLOWUP_RESPONSE.text_response,
       createdAt: new Date(),
       user: { _id: 2, name: 'Bot' },
     };
@@ -389,12 +398,15 @@ Based on all this information, generate the final, detailed text-to-image prompt
     try {
       if (demoMode) {
         await new Promise(resolve => setTimeout(resolve, 600));
+        
+        console.log('🎭 Demo 模式：使用完整的素材管理流程');
+        
         navigation.replace('EditScreen', {
-          layoutConfig: DEMO_LAYOUT_CONFIG,
-          generatedPrompt: DEMO_FINAL_PROMPT,
+          layoutConfig: DEMO_V2_LAYOUT_CONFIG,
+          generatedPrompt: DEMO_V2_GENERATED_PROMPT,
           chatHistory,
-          selectedOptions,
-          layerPlan: undefined,  // Demo模式暂不使用图层计划
+          selectedOptions: DEMO_V2_SELECTED_OPTIONS,  // 🔥 使用demo选项
+          layerPlan: DEMO_V2_LAYER_PLAN,  // 🔥 传递图层计划
           mode: 'demo',
         });
         return;

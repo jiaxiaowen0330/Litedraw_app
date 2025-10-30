@@ -18,6 +18,11 @@ import DynamicRenderer from '../components/dynamic/DynamicRenderer';
 import { images } from '../assets/images';
 import { useAppConfig } from '../context/AppConfigContext';
 import { DEMO_LAYOUT_CONFIG, DEMO_FINAL_PROMPT } from '../demo/demoData';
+import { 
+  DEMO_V2_LAYOUT_CONFIG, 
+  DEMO_V2_GENERATED_PROMPT,
+  DEMO_V2_GENERATION_CONTEXT,
+} from '../demo/demoDataV2';
 import { DynamicLayoutConfig, MediaUploaderSlotState } from '../types/editLayout';
 import { usePreviewStore } from '../store/usePreviewStore';
 import { LayerGenerationPlan } from '../utils/layerGeneration';
@@ -46,7 +51,7 @@ const EditScreen = ({ navigation, route }: any) => {
   
   // 🔥 注入图层计划到 layoutConfig
   const layoutConfig = useMemo<DynamicLayoutConfig>(() => {
-    const baseConfig = layoutConfigParam ?? DEMO_LAYOUT_CONFIG;
+    const baseConfig = layoutConfigParam ?? (demoMode ? DEMO_V2_LAYOUT_CONFIG : DEMO_LAYOUT_CONFIG);
     
     // 如果有图层计划，注入到 media-uploader 组件中
     if (params.layerPlan) {
@@ -54,12 +59,12 @@ const EditScreen = ({ navigation, route }: any) => {
     }
     
     return baseConfig;
-  }, [layoutConfigParam, params.layerPlan]);
+  }, [layoutConfigParam, params.layerPlan, demoMode]);
 
   const generatedPrompt =
     params.generatedPrompt ??
     layoutConfig.meta?.sourcePrompt ??
-    (demoMode ? DEMO_FINAL_PROMPT : '');
+    (demoMode ? DEMO_V2_GENERATED_PROMPT : '');
 
   const chatHistory = params.chatHistory;
   const selectedOptionsFromChat = useMemo(
@@ -589,16 +594,45 @@ const EditScreen = ({ navigation, route }: any) => {
     setGenerationContextInStore(payload);
 
     if (mode === 'demo') {
-      console.log('Demo submission payload', payload);
-      Alert.alert('Demo 模式', '已根据当前配置生成示例提交数据，具体内容可在控制台查看。');
+      console.log('\n🎭 Demo 模式：生成预览');
+      console.log('Payload:', payload);
+      
+      // 🔥 Demo模式使用组装流程
+      const componentId = findMediaUploaderComponentId();
+      if (componentId && params.layerPlan) {
+        console.log('   使用素材组装模式');
+        
+        const uploaderState = componentState[componentId];
+        if (Array.isArray(uploaderState)) {
+          const { materialToCollectionData } = await import('../types/material');
+          const { extractMaterialsFromUploader } = await import('../utils/materialIntegration');
+          
+          const materials = extractMaterialsFromUploader(uploaderState);
+          const materialsCollectionData = materials.map(m => materialToCollectionData(m));
+          
+          navigation.navigate('LoadingScreen', {
+            autoNavigate: false,
+            statusText: '正在组装演示画布...',
+            compositionMode: true,
+            layerPlan: params.layerPlan,
+            materialsData: materialsCollectionData,
+            originalPayload: payload,
+            isDemo: true,  // 🔥 标记为demo
+          });
+          return;
+        }
+      }
+      
+      // 降级：使用旧的demo流程
+      console.log('   使用旧demo流程');
       navigation.navigate('LoadingScreen', {
         destination: 'PreviewScreen',
         duration: 1800,
         destinationParams: {
           stableDiffusionPrompt: {
-            positive: DEMO_FINAL_PROMPT,
+            positive: DEMO_V2_GENERATED_PROMPT,
             negative: '',
-            raw: DEMO_FINAL_PROMPT,
+            raw: DEMO_V2_GENERATED_PROMPT,
           },
           generationContext: payload,
           isDemo: true,
