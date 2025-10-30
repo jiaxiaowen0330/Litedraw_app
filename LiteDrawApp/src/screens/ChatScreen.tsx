@@ -28,9 +28,7 @@ import {
   normalizeLayoutResponse,
   createFallbackLayoutResult,
 } from '../utils/layoutGeneration';
-
-// const LIVE_SERVER_BASE_URL = 'http://10.162.249.143:5001';  // 本地服务器
-const LIVE_SERVER_BASE_URL = 'http://60.205.2.116:5001';  // 线上服务器
+import { LIVE_SERVER_BASE_URL } from '../config/api';
 
 interface LayoutGenerationResult {
   textResponse: string;
