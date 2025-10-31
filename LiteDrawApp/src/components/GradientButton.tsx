@@ -1,6 +1,7 @@
 import React from 'react';
 import { TouchableOpacity, StyleSheet, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 interface GradientButtonProps {
   onPress: () => void;
@@ -15,6 +16,8 @@ const GradientButton: React.FC<GradientButtonProps> = ({
   style,
   disabled = false,
 }) => {
+  const { isTablet } = useResponsiveLayout();
+
   return (
     <TouchableOpacity
       onPress={onPress}
@@ -22,7 +25,10 @@ const GradientButton: React.FC<GradientButtonProps> = ({
       style={[styles.button, style, disabled && styles.buttonDisabled]}
       activeOpacity={disabled ? 1 : undefined}
     >
-      <View style={styles.container}>
+      <View style={[
+        styles.container,
+        isTablet && styles.containerTablet,
+      ]}>
         <Svg height="100%" width="100%" style={styles.svg}>
           <Defs>
             <LinearGradient id="gradient" x1="20%" y1="20%" x2="100%" y2="90%">
@@ -65,6 +71,10 @@ const styles = StyleSheet.create({
   content: {
     zIndex: 1,
     paddingVertical: 8,
+  },
+  // 🔥 平板专用样式
+  containerTablet: {
+    height: 56,
   },
 });
 

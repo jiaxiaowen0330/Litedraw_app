@@ -35,6 +35,8 @@ import {
   savePreviewSnapshot,
 } from '../utils/previewPersistence';
 import { pickImageFromLibrary } from '../utils/imagePicker';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import TabletSideToolbar from '../components/preview/TabletSideToolbar';
 
 const buildDataUri = (base64?: string | null) =>
   base64 ? `data:image/png;base64,${base64}` : undefined;
@@ -82,6 +84,9 @@ const PreviewScreen = ({ navigation, route }: any) => {
     () => buildDataUri(params.imageBase64),
     [params.imageBase64],
   );
+  
+  // 检测平板横屏模式
+  const { useTabletLayout, isTablet } = useResponsiveLayout();
 
   const layers = usePreviewStore(state => state.layers);
   const background = usePreviewStore(state => state.background);
@@ -455,11 +460,20 @@ const PreviewScreen = ({ navigation, route }: any) => {
       <SafeAreaView style={styles.safeArea}>
         <StatusBar barStyle="dark-content" backgroundColor="#F1F0FF" />
 
-        <View style={styles.navigationBar}>
+        <View style={[
+          styles.navigationBar,
+          useTabletLayout && styles.navigationBarTablet,
+        ]}>
           <TouchableOpacity onPress={() => navigation.goBack()}>
-            <Image source={images.icons.back} style={styles.backIcon} />
+            <Image source={images.icons.back} style={[
+              styles.backIcon,
+              isTablet && styles.iconTablet,
+            ]} />
           </TouchableOpacity>
-          <Text style={styles.navTitle}>预览与微调</Text>
+          <Text style={[
+            styles.navTitle,
+            isTablet && styles.navTitleTablet,
+          ]}>预览与微调</Text>
           <TouchableOpacity onPress={() => setPerformanceMode(
               performanceMode === 'full' ? 'lite' : 'full',
             )}>
@@ -469,8 +483,25 @@ const PreviewScreen = ({ navigation, route }: any) => {
           </TouchableOpacity>
         </View>
 
-        <View style={styles.body}>
-          <View style={styles.canvasContainer}>
+        <View style={[
+          styles.body,
+          useTabletLayout && styles.bodyTablet,
+        ]}>
+          {/* 平板横屏：显示侧边工具栏 */}
+          {useTabletLayout && (
+            <TabletSideToolbar
+              onToggleLayers={handleToggleLayers}
+              onTogglePrompts={handleTogglePrompts}
+              onToggleBackground={handleToggleBackgroundSheet}
+              onExport={handleExport}
+              position="left"
+            />
+          )}
+
+          <View style={[
+            styles.canvasContainer,
+            useTabletLayout && styles.canvasContainerTablet,
+          ]}>
             {performanceMode === 'lite' ? (
               <View style={styles.performanceBanner}>
                 <Text style={styles.performanceBannerText}>
@@ -490,14 +521,32 @@ const PreviewScreen = ({ navigation, route }: any) => {
             />
           </View>
 
-          <BottomToolbar
-            onRegenerate={handleRegenerate}
-            onExport={handleExport}
-            onToggleLayers={handleToggleLayers}
-            onTogglePrompts={handleTogglePrompts}
-            onToggleBackground={handleToggleBackgroundSheet}
-            hasUnsyncedChanges={hasUnsyncedChanges}
-          />
+          {/* 平板横屏：只显示重新生成按钮 */}
+          {useTabletLayout ? (
+            <View style={styles.tabletBottomBar}>
+              <TouchableOpacity
+                onPress={handleRegenerate}
+                style={[
+                  styles.tabletRegenerateButton,
+                  hasUnsyncedChanges && styles.tabletRegenerateButtonWarning,
+                ]}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.tabletRegenerateButtonText}>
+                  {hasUnsyncedChanges ? '重新生成（有改动）' : '重新生成'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <BottomToolbar
+              onRegenerate={handleRegenerate}
+              onExport={handleExport}
+              onToggleLayers={handleToggleLayers}
+              onTogglePrompts={handleTogglePrompts}
+              onToggleBackground={handleToggleBackgroundSheet}
+              hasUnsyncedChanges={hasUnsyncedChanges}
+            />
+          )}
         </View>
       </SafeAreaView>
 
@@ -685,6 +734,52 @@ const styles = StyleSheet.create({
   textEditorPrimaryText: {
     color: '#FFFFFF',
     fontSize: 14,
+  },
+  // 🔥 平板专用样式
+  navigationBarTablet: {
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+  },
+  iconTablet: {
+    width: 28,
+    height: 28,
+  },
+  navTitleTablet: {
+    fontSize: 19,
+  },
+  bodyTablet: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  canvasContainerTablet: {
+    flex: 1,
+    paddingHorizontal: 20,
+  },
+  tabletBottomBar: {
+    paddingHorizontal: 24,
+    paddingBottom: 28,
+    paddingTop: 12,
+  },
+  tabletRegenerateButton: {
+    backgroundColor: '#7667FA',
+    borderRadius: 16,
+    paddingVertical: 16,
+    paddingHorizontal: 32,
+    alignItems: 'center',
+    shadowColor: '#7667FA',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  tabletRegenerateButtonWarning: {
+    backgroundColor: '#F37335',
+    shadowColor: '#F37335',
+  },
+  tabletRegenerateButtonText: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '600',
   },
 });
 

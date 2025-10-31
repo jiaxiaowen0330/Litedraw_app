@@ -34,6 +34,10 @@ import {
   createMaterialFromSlot 
 } from '../utils/materialIntegration';
 import { logApiRequest, logApiResponse, logApiError } from '../utils/apiLogger';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import TabletSplitView from '../components/tablet/TabletSplitView';
+import EditPreviewPanel from '../components/tablet/EditPreviewPanel';
+import { getResponsiveSpacing, getResponsiveFontSize } from '../utils/layoutHelpers';
 
 interface EditScreenRouteParams {
   layoutConfig?: DynamicLayoutConfig;
@@ -47,6 +51,9 @@ interface EditScreenRouteParams {
 const EditScreen = ({ navigation, route }: any) => {
   const { demoMode } = useAppConfig();
   const params: EditScreenRouteParams = route?.params ?? {};
+  
+  // 检测平板横屏模式
+  const { useTabletLayout, isTablet } = useResponsiveLayout();
 
   const layoutConfigParam = params.layoutConfig;
   
@@ -914,31 +921,16 @@ const EditScreen = ({ navigation, route }: any) => {
     }
   };
 
-  return (
-    <GradientBackground style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <StatusBar barStyle="dark-content" backgroundColor="#F1F0FF" />
-
-        <View style={styles.navigationBar}>
-          <TouchableOpacity onPress={() => navigation.goBack()}>
-            <Image source={images.icons.back} style={styles.backIcon} />
-          </TouchableOpacity>
-          <View style={styles.navTitleWrapper}>
-            <Text style={styles.navTitle}>编辑页面</Text>
-            <View style={[styles.modeBadge, mode === 'demo' ? styles.modeBadgeDemo : styles.modeBadgeLive]}>
-              <Text style={styles.modeBadgeText}>{mode === 'demo' ? 'Demo' : 'Live'}</Text>
-            </View>
-          </View>
-          <TouchableOpacity>
-            <Image source={images.icons.profile} style={styles.profileIcon} />
-          </TouchableOpacity>
-        </View>
-
-        <ScrollView
-          style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-        >
+  // 渲染编辑区域内容（左侧/上方）
+  const renderEditContent = () => (
+    <ScrollView
+      style={styles.scrollView}
+      contentContainerStyle={[
+        styles.scrollContent,
+        useTabletLayout && styles.scrollContentTablet,
+      ]}
+      showsVerticalScrollIndicator={false}
+    >
           <View style={styles.summaryCard}>
             <View style={styles.summaryHeader}>
               <Text style={styles.summaryTitle}>生成目标概要</Text>
@@ -1009,17 +1001,78 @@ const EditScreen = ({ navigation, route }: any) => {
             generatingMaterialIds={generatingMaterialIds}  // 🔥 传递生成状态
           />
         </ScrollView>
+  );
 
-        <View style={styles.bottomBar}>
+  // 渲染预览区域内容（右侧）
+  const renderPreviewPanel = () => (
+    <EditPreviewPanel
+      currentState={componentState}
+      onReset={() => setComponentState(initializeState(layoutConfig))}
+    />
+  );
+
+  return (
+    <GradientBackground style={styles.container}>
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar barStyle="dark-content" backgroundColor="#F1F0FF" />
+
+        <View style={[
+          styles.navigationBar,
+          useTabletLayout && styles.navigationBarTablet,
+        ]}>
+          <TouchableOpacity onPress={() => navigation.goBack()}>
+            <Image source={images.icons.back} style={[
+              styles.backIcon,
+              isTablet && styles.iconTablet,
+            ]} />
+          </TouchableOpacity>
+          <View style={styles.navTitleWrapper}>
+            <Text style={[
+              styles.navTitle,
+              isTablet && styles.navTitleTablet,
+            ]}>编辑页面</Text>
+            <View style={[styles.modeBadge, mode === 'demo' ? styles.modeBadgeDemo : styles.modeBadgeLive]}>
+              <Text style={styles.modeBadgeText}>{mode === 'demo' ? 'Demo' : 'Live'}</Text>
+            </View>
+          </View>
+          <TouchableOpacity>
+            <Image source={images.icons.profile} style={[
+              styles.profileIcon,
+              isTablet && styles.iconTablet,
+            ]} />
+          </TouchableOpacity>
+        </View>
+
+        {/* 平板横屏：左右分栏布局 */}
+        {useTabletLayout ? (
+          <TabletSplitView
+            leftPanel={renderEditContent()}
+            rightPanel={renderPreviewPanel()}
+            leftWidth={0.55}
+            gap={16}
+            style={{ flex: 1 }}
+          />
+        ) : (
+          renderEditContent()
+        )}
+
+        <View style={[
+          styles.bottomBar,
+          useTabletLayout && styles.bottomBarTablet,
+        ]}>
           <GradientButton
             onPress={handleGenerate}
-            style={styles.generateButton}
+            style={[
+              styles.generateButton,
+              useTabletLayout && styles.generateButtonTablet,
+            ]}
             disabled={isSubmitting}
           >
             <Text
               style={[
                 styles.generateButtonText,
                 isSubmitting && styles.generateButtonTextDisabled,
+                isTablet && styles.generateButtonTextTablet,
               ]}
             >
               {isSubmitting ? '正在生成...' : '生成预览'}
@@ -1439,6 +1492,30 @@ const styles = StyleSheet.create({
     fontSize: 28,
     color: '#9CA3AF',
     fontWeight: '300',
+  },
+  // 🔥 平板专用样式
+  navigationBarTablet: {
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+  },
+  iconTablet: {
+    width: 28,
+    height: 28,
+  },
+  navTitleTablet: {
+    fontSize: 19,
+  },
+  scrollContentTablet: {
+    paddingHorizontal: 20,
+  },
+  bottomBarTablet: {
+    paddingHorizontal: 24,
+  },
+  generateButtonTablet: {
+    paddingVertical: 16,
+  },
+  generateButtonTextTablet: {
+    fontSize: 18,
   },
 });
 

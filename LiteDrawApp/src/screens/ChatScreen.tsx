@@ -39,6 +39,8 @@ import {
 } from '../utils/layoutGeneration';
 import { LIVE_SERVER_BASE_URL } from '../config/api';
 import { logApiRequest, logApiResponse, logApiError } from '../utils/apiLogger';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import TabletSplitView from '../components/tablet/TabletSplitView';
 
 interface LayoutGenerationResult {
   textResponse: string;
@@ -125,6 +127,9 @@ const buildLocalFallbackResult = (infoMessage?: string): LayoutGenerationResult 
 
 const ChatScreen = ({ navigation }: any) => {
   const { demoMode, setDemoMode } = useAppConfig();
+  
+  // 检测平板横屏模式
+  const { useTabletLayout, isTablet } = useResponsiveLayout();
 
   const createWelcomeMessage = useCallback(() => ({
     _id: `bot-welcome-${Date.now()}`,
@@ -486,32 +491,16 @@ Based on all this information, generate the final, detailed text-to-image prompt
     }
   };
 
-  return (
-    <GradientBackground style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <StatusBar barStyle="dark-content" backgroundColor="#F1F0FF" />
-        
-        <View style={styles.navigationBar}>
-          <Image source={images.icons.menu} style={styles.menuIcon} />
-          <Text style={styles.navTitle}>新对话</Text>
-          <View style={styles.modeToggleContainer}>
-            <Text style={styles.modeToggleLabel}>{demoMode ? '演示模式' : '在线模式'}</Text>
-            <Switch
-              value={demoMode}
-              onValueChange={handleModeToggle}
-              trackColor={{ false: '#D1D1D6', true: '#D9D5FF' }}
-              thumbColor={demoMode ? '#7667FA' : '#f4f3f4'}
-            />
-          </View>
-        </View>
-
-        <ScrollView 
-          ref={scrollViewRef}
-          style={styles.chatContainer} 
-          showsVerticalScrollIndicator={false}
-          onContentSizeChange={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
-        >
-          {messages.map((message: IMessage) => {
+  // 渲染聊天历史（左侧/上方）
+  const renderChatHistory = () => (
+    <View style={styles.chatPanel}>
+      <ScrollView 
+        ref={scrollViewRef}
+        style={styles.chatContainer} 
+        showsVerticalScrollIndicator={false}
+        onContentSizeChange={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
+      >
+        {messages.map((message: IMessage) => {
             const isBot = message.user._id === 2;
 
             if (isBot) {
@@ -531,23 +520,30 @@ Based on all this information, generate the final, detailed text-to-image prompt
                         {message.text}
                       </Text>
                       
-                      {/* Dynamically render form if it exists */}
-                      {message.form && (
+                      {/* 在非平板布局时，在对话中显示表单 */}
+                      {!useTabletLayout && message.form && (
                         <>
                           {message.form.map((formSection, index) => (
                             <View key={index} style={styles.optionsContainer}>
-                              <Text style={styles.optionsTitle}>{formSection.title}</Text>
+                              <Text style={[
+                                styles.optionsTitle,
+                                isTablet && styles.optionsTitleTablet,
+                              ]}>{formSection.title}</Text>
                               {formSection.options.map((option, optionIndex) => (
                                 <TouchableOpacity 
                                   key={optionIndex}
                                   style={[
-                                    styles.optionButton, 
+                                    styles.optionButton,
+                                    isTablet && styles.optionButtonTablet,
                                     (selectedOptions[formSection.title] || []).includes(option) && styles.optionSelected
                                   ]}
                                   onPress={() => toggleOption(formSection.title, option)}
                                 >
                                   <View style={(selectedOptions[formSection.title] || []).includes(option) ? styles.optionIconSelected : styles.optionIconEmpty} />
-                                  <Text style={styles.optionText}>{option}</Text>
+                                  <Text style={[
+                                    styles.optionText,
+                                    isTablet && styles.optionTextTablet,
+                                  ]}>{option}</Text>
                                 </TouchableOpacity>
                               ))}
                             </View>
@@ -569,9 +565,9 @@ Based on all this information, generate the final, detailed text-to-image prompt
               );
             }
           })}
-        </ScrollView>
+      </ScrollView>
 
-        <View style={styles.bottomInputContainer}>
+      <View style={styles.bottomInputContainer}>
           <View style={styles.inputWrapper}>
             <TextInput
               style={styles.textInput}
@@ -589,16 +585,122 @@ Based on all this information, generate the final, detailed text-to-image prompt
             </TouchableOpacity>
           </View>
         </View>
+    </View>
+  );
+
+  // 渲染表单区域（右侧）
+  const renderFormPanel = () => {
+    // 找到最新的表单
+    const latestFormMessage = messages
+      .slice()
+      .reverse()
+      .find(m => m.user._id === 2 && Array.isArray(m.form) && m.form.length > 0);
+
+    if (!latestFormMessage || !latestFormMessage.form) {
+      return (
+        <View style={styles.formPanel}>
+          <View style={styles.formPanelEmpty}>
+            <Text style={styles.formPanelEmptyText}>等待表单生成...</Text>
+            <Text style={styles.formPanelEmptyHint}>在左侧输入您的创意想法</Text>
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.formPanel}>
+        <Text style={styles.formPanelTitle}>填写详细信息</Text>
+        <ScrollView 
+          style={styles.formScrollView}
+          contentContainerStyle={styles.formScrollContent}
+          showsVerticalScrollIndicator={false}
+        >
+          {latestFormMessage.form.map((formSection, index) => (
+            <View key={index} style={styles.optionsContainer}>
+              <Text style={[
+                styles.optionsTitle,
+                styles.optionsTitleTablet,
+              ]}>{formSection.title}</Text>
+              <View style={styles.optionsGrid}>
+                {formSection.options.map((option, optionIndex) => (
+                  <TouchableOpacity 
+                    key={optionIndex}
+                    style={[
+                      styles.optionButton,
+                      styles.optionButtonTablet,
+                      (selectedOptions[formSection.title] || []).includes(option) && styles.optionSelected
+                    ]}
+                    onPress={() => toggleOption(formSection.title, option)}
+                  >
+                    <View style={(selectedOptions[formSection.title] || []).includes(option) ? styles.optionIconSelected : styles.optionIconEmpty} />
+                    <Text style={[
+                      styles.optionText,
+                      styles.optionTextTablet,
+                    ]}>{option}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  };
+
+  return (
+    <GradientBackground style={styles.container}>
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar barStyle="dark-content" backgroundColor="#F1F0FF" />
+        
+        <View style={[
+          styles.navigationBar,
+          useTabletLayout && styles.navigationBarTablet,
+        ]}>
+          <Image source={images.icons.menu} style={[
+            styles.menuIcon,
+            isTablet && styles.iconTablet,
+          ]} />
+          <Text style={[
+            styles.navTitle,
+            isTablet && styles.navTitleTablet,
+          ]}>新对话</Text>
+          <View style={styles.modeToggleContainer}>
+            <Text style={styles.modeToggleLabel}>{demoMode ? '演示模式' : '在线模式'}</Text>
+            <Switch
+              value={demoMode}
+              onValueChange={handleModeToggle}
+              trackColor={{ false: '#D1D1D6', true: '#D9D5FF' }}
+              thumbColor={demoMode ? '#7667FA' : '#f4f3f4'}
+            />
+          </View>
+        </View>
+
+        {/* 平板横屏：左右分栏布局 */}
+        {useTabletLayout ? (
+          <TabletSplitView
+            leftPanel={renderChatHistory()}
+            rightPanel={renderFormPanel()}
+            leftWidth={0.4}
+            gap={16}
+            style={{ flex: 1 }}
+          />
+        ) : (
+          renderChatHistory()
+        )}
         
         <GradientButton 
           onPress={handleGenerateEdit}
-          style={styles.generateButton}
+          style={[
+            styles.generateButton,
+            useTabletLayout && styles.generateButtonTablet,
+          ]}
           disabled={isGenerateButtonDisabled}
         >
           <Text
             style={[
               styles.generateButtonText,
               isGenerateButtonDisabled && styles.generateButtonTextDisabled,
+              isTablet && styles.generateButtonTextTablet,
             ]}
           >
             生成编辑界面
@@ -947,6 +1049,84 @@ const styles = StyleSheet.create({
   voiceIcon: {
     width: 25,
     height: 25,
+  },
+  // 🔥 平板专用样式
+  navigationBarTablet: {
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+  },
+  iconTablet: {
+    width: 28,
+    height: 28,
+  },
+  navTitleTablet: {
+    fontSize: 19,
+  },
+  chatPanel: {
+    flex: 1,
+  },
+  formPanel: {
+    flex: 1,
+    backgroundColor: '#FAFAFA',
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  formPanelTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#1A1A1F',
+    padding: 20,
+    paddingBottom: 12,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#EFEFEF',
+  },
+  formPanelEmpty: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  formPanelEmptyText: {
+    fontSize: 16,
+    color: '#B0B0B0',
+    marginBottom: 8,
+  },
+  formPanelEmptyHint: {
+    fontSize: 13,
+    color: '#D0D0D0',
+  },
+  formScrollView: {
+    flex: 1,
+  },
+  formScrollContent: {
+    padding: 20,
+  },
+  optionsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginHorizontal: -6,
+  },
+  optionsTitleTablet: {
+    fontSize: 16,
+  },
+  optionButtonTablet: {
+    height: 44,
+    paddingHorizontal: 18,
+    marginHorizontal: 6,
+    marginBottom: 12,
+    flex: 0,
+    minWidth: '45%',
+  },
+  optionTextTablet: {
+    fontSize: 15,
+  },
+  generateButtonTablet: {
+    marginHorizontal: 24,
+    marginBottom: 12,
+  },
+  generateButtonTextTablet: {
+    fontSize: 18,
   },
 });
 
