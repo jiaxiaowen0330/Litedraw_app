@@ -1,25 +1,20 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
+import React, { createContext, useContext, ReactNode } from 'react';
 
 interface AppConfig {
-  demoMode: boolean;
-  setDemoMode: (value: boolean) => void;
+  // Reserved for future app-wide configuration
 }
 
 const AppConfigContext = createContext<AppConfig | undefined>(undefined);
 
 interface AppConfigProviderProps {
   children: ReactNode;
-  defaultDemoMode?: boolean;
 }
 
 export const AppConfigProvider: React.FC<AppConfigProviderProps> = ({
   children,
-  defaultDemoMode = true,
 }) => {
-  const [demoMode, setDemoMode] = useState(defaultDemoMode);
-
   return (
-    <AppConfigContext.Provider value={{ demoMode, setDemoMode }}>
+    <AppConfigContext.Provider value={{}}>
       {children}
     </AppConfigContext.Provider>
   );

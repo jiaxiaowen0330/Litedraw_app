@@ -15,23 +15,6 @@ import {
 import GradientBackground from '../components/GradientBackground';
 import GradientButton from '../components/GradientButton';
 import { images } from '../assets/images';
-import { useAppConfig } from '../context/AppConfigContext';
-import {
-  DEMO_FORM_PAYLOAD,
-  DEMO_FOLLOWUP_RESPONSE,
-  DEMO_FINAL_PROMPT,
-  DEMO_INITIAL_USER_PROMPT,
-  DEMO_LAYOUT_CONFIG,
-} from '../demo/demoData';
-import {
-  DEMO_V2_INITIAL_USER_PROMPT,
-  DEMO_V2_FORM_PAYLOAD,
-  DEMO_V2_FOLLOWUP_RESPONSE,
-  DEMO_V2_LAYOUT_CONFIG,
-  DEMO_V2_LAYER_PLAN,
-  DEMO_V2_GENERATED_PROMPT,
-  DEMO_V2_SELECTED_OPTIONS,
-} from '../demo/demoDataV2';
 import { DynamicLayoutConfig } from '../types/editLayout';
 import {
   normalizeLayoutResponse,
@@ -126,8 +109,6 @@ const buildLocalFallbackResult = (infoMessage?: string): LayoutGenerationResult 
 };
 
 const ChatScreen = ({ navigation }: any) => {
-  const { demoMode, setDemoMode } = useAppConfig();
-  
   // 检测平板横屏模式
   const { useTabletLayout, isTablet } = useResponsiveLayout();
 
@@ -138,7 +119,7 @@ const ChatScreen = ({ navigation }: any) => {
     user: { _id: 2, name: 'Bot' },
   }), []);
 
-  const [inputText, setInputText] = useState(demoMode ? DEMO_V2_INITIAL_USER_PROMPT : '');
+  const [inputText, setInputText] = useState('');
   
   // Prompts for the LLM
   const FORM_GENERATION_PROMPT = `You are an AI assistant for a text-to-image application. Your task is to understand a user's initial, often vague, request and help them clarify it by generating a multiple-choice form.
@@ -200,14 +181,6 @@ Based on all this information, generate the final, detailed text-to-image prompt
   const [messages, setMessages] = useState<IMessage[]>([createWelcomeMessage()]);
   const [selectedOptions, setSelectedOptions] = useState<Record<string, string[]>>({});
   const [isGeneratingEdit, setIsGeneratingEdit] = useState(false);
-  const resetConversation = useCallback(
-    (nextDemoMode: boolean) => {
-      setMessages([createWelcomeMessage()]);
-      setSelectedOptions({});
-      setInputText(nextDemoMode ? DEMO_V2_INITIAL_USER_PROMPT : '');
-    },
-    [createWelcomeMessage],
-  );
 
 
   const scrollViewRef = useRef<ScrollView>(null);
@@ -254,37 +227,6 @@ Based on all this information, generate the final, detailed text-to-image prompt
     });
   };
 
-  const handleModeToggle = (value: boolean) => {
-    setDemoMode(value);
-    resetConversation(value);
-  };
-
-  const handleDemoSend = (
-    updatedMessages: IMessage[],
-    isFirstUserMessage: boolean,
-  ) => {
-    if (isFirstUserMessage) {
-      const newBotMessage: IMessage = {
-        _id: Math.random(),
-        text: DEMO_V2_FORM_PAYLOAD.text_response,
-        createdAt: new Date(),
-        user: { _id: 2, name: 'Bot' },
-        form: DEMO_V2_FORM_PAYLOAD.form,
-      };
-      setSelectedOptions({}); // 清空选择
-      setMessages([...updatedMessages, newBotMessage]);
-      return;
-    }
-
-    const followUpBotMessage: IMessage = {
-      _id: Math.random(),
-      text: DEMO_V2_FOLLOWUP_RESPONSE.text_response,
-      createdAt: new Date(),
-      user: { _id: 2, name: 'Bot' },
-    };
-    setMessages([...updatedMessages, followUpBotMessage]);
-  };
-
   const handleSend = async () => {
     if (inputText.trim().length === 0) {
       return;
@@ -302,14 +244,8 @@ Based on all this information, generate the final, detailed text-to-image prompt
     setInputText('');
 
     const isFirstUserMessage = updatedMessages.filter(m => m.user._id === 1).length === 1;
-    let typingMessageId: string | null = null;
-
-    if (demoMode) {
-      handleDemoSend(updatedMessages, isFirstUserMessage);
-      return;
-    }
-
-    typingMessageId = `typing-${Date.now()}`;
+    
+    const typingMessageId = `typing-${Date.now()}`;
     const typingMessage: IMessage = {
       _id: typingMessageId,
       text: 'Agent 输入中...',
@@ -416,23 +352,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
     navigation.navigate('LoadingScreen', { autoNavigate: false });
 
     try {
-      if (demoMode) {
-        await new Promise(resolve => setTimeout(resolve, 600));
-        
-        console.log('🎭 Demo 模式：使用完整的素材管理流程');
-        
-        navigation.replace('EditScreen', {
-          layoutConfig: DEMO_V2_LAYOUT_CONFIG,
-          generatedPrompt: DEMO_V2_GENERATED_PROMPT,
-          chatHistory,
-          selectedOptions: DEMO_V2_SELECTED_OPTIONS,  // 🔥 使用demo选项
-          layerPlan: DEMO_V2_LAYER_PLAN,  // 🔥 传递图层计划
-          mode: 'demo',
-        });
-        return;
-      }
-
-      // 🔥 关键改动：并行调用两个接口
+      // 并行调用两个接口
       console.log('🚀 并行请求：生成编辑界面 + 分析图层计划');
       
       const [layoutResult, layerPlanResult] = await Promise.all([
@@ -470,8 +390,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
         generatedPrompt: layoutResult.textResponse,
         chatHistory,
         selectedOptions,
-        layerPlan: layerPlanResult.data,  // 🔥 新增：传递图层计划
-        mode: 'live',
+        layerPlan: layerPlanResult.data,
       });
     } catch (error) {
       console.error('Error generating:', error);
@@ -483,8 +402,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
         generatedPrompt: fallbackResult.textResponse,
         chatHistory,
         selectedOptions,
-        layerPlan: undefined,  // 失败时不传递图层计划
-        mode: 'live',
+        layerPlan: undefined,
       });
     } finally {
       setIsGeneratingEdit(false);
@@ -664,15 +582,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
             styles.navTitle,
             isTablet && styles.navTitleTablet,
           ]}>新对话</Text>
-          <View style={styles.modeToggleContainer}>
-            <Text style={styles.modeToggleLabel}>{demoMode ? '演示模式' : '在线模式'}</Text>
-            <Switch
-              value={demoMode}
-              onValueChange={handleModeToggle}
-              trackColor={{ false: '#D1D1D6', true: '#D9D5FF' }}
-              thumbColor={demoMode ? '#7667FA' : '#f4f3f4'}
-            />
-          </View>
+          <View style={styles.placeholderIcon} />
         </View>
 
         {/* 平板横屏：左右分栏布局 */}
@@ -737,20 +647,9 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: '#000',
   },
-  modeToggleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  modeToggleLabel: {
-    fontSize: 12,
-    color: '#505050',
-    marginRight: 8,
-  },
-  profileIcon: {
+  placeholderIcon: {
     width: 24,
     height: 24,
-    tintColor: '#000',
-    opacity: 0.6,
   },
   chatContainer: {
     flex: 1,

@@ -16,13 +16,6 @@ import GradientBackground from '../components/GradientBackground';
 import GradientButton from '../components/GradientButton';
 import DynamicRenderer from '../components/dynamic/DynamicRenderer';
 import { images } from '../assets/images';
-import { useAppConfig } from '../context/AppConfigContext';
-import { DEMO_LAYOUT_CONFIG, DEMO_FINAL_PROMPT } from '../demo/demoData';
-import { 
-  DEMO_V2_LAYOUT_CONFIG, 
-  DEMO_V2_GENERATED_PROMPT,
-  DEMO_V2_GENERATION_CONTEXT,
-} from '../demo/demoDataV2';
 import { DynamicLayoutConfig, MediaUploaderSlotState } from '../types/editLayout';
 import { usePreviewStore } from '../store/usePreviewStore';
 import { LayerGenerationPlan } from '../utils/layerGeneration';
@@ -44,12 +37,10 @@ interface EditScreenRouteParams {
   generatedPrompt?: string;
   chatHistory?: string;
   selectedOptions?: Record<string, string[]>;
-  layerPlan?: LayerGenerationPlan;  // 🔥 新增：图层计划
-  mode?: 'demo' | 'live';
+  layerPlan?: LayerGenerationPlan;
 }
 
 const EditScreen = ({ navigation, route }: any) => {
-  const { demoMode } = useAppConfig();
   const params: EditScreenRouteParams = route?.params ?? {};
   
   // 检测平板横屏模式
@@ -57,29 +48,30 @@ const EditScreen = ({ navigation, route }: any) => {
 
   const layoutConfigParam = params.layoutConfig;
   
-  // 🔥 注入图层计划到 layoutConfig
+  // 注入图层计划到 layoutConfig
   const layoutConfig = useMemo<DynamicLayoutConfig>(() => {
-    const baseConfig = layoutConfigParam ?? (demoMode ? DEMO_V2_LAYOUT_CONFIG : DEMO_LAYOUT_CONFIG);
+    if (!layoutConfigParam) {
+      throw new Error('Missing layoutConfig parameter');
+    }
     
     // 如果有图层计划，注入到 media-uploader 组件中
     if (params.layerPlan) {
-      return injectLayerPlanToLayout(baseConfig, params.layerPlan);
+      return injectLayerPlanToLayout(layoutConfigParam, params.layerPlan);
     }
     
-    return baseConfig;
-  }, [layoutConfigParam, params.layerPlan, demoMode]);
+    return layoutConfigParam;
+  }, [layoutConfigParam, params.layerPlan]);
 
   const generatedPrompt =
     params.generatedPrompt ??
     layoutConfig.meta?.sourcePrompt ??
-    (demoMode ? DEMO_V2_GENERATED_PROMPT : '');
+    '';
 
   const chatHistory = params.chatHistory;
   const selectedOptionsFromChat = useMemo(
     () => params.selectedOptions ?? {},
     [params.selectedOptions],
   );
-  const mode = params.mode ?? (demoMode ? 'demo' : 'live');
 
   const setLayoutConfigInStore = usePreviewStore(state => state.setLayoutConfig);
   const syncUiStateWithStore = usePreviewStore(state => state.syncUiState);
@@ -97,6 +89,7 @@ const EditScreen = ({ navigation, route }: any) => {
   const [materialDetailVisible, setMaterialDetailVisible] = useState(false);
   const [selectedMaterial, setSelectedMaterial] = useState<MaterialData | null>(null);
   const [generatingMaterialIds, setGeneratingMaterialIds] = useState<Set<string>>(new Set());
+  
 
   useEffect(() => {
     setComponentState(initializeState(layoutConfig));
@@ -210,61 +203,35 @@ const EditScreen = ({ navigation, route }: any) => {
     
     console.log(`\n✨ 开始生成素材: ${material.layerName}`);
     console.log(`   提示词: ${material.prompt.substring(0, 80)}...`);
-    console.log(`   模式: ${mode}`);
     
     setGeneratingMaterialIds(prev => new Set(prev).add(material.id));
     
     try {
-      let imageUri: string;
+      // 根据图层类型确定生成尺寸
+      const imageSize = material.layerType === 'background' 
+        ? '768x1024'  // 背景层全尺寸
+        : '512x512';   // 主体层小尺寸
       
-      // 🔥 Demo 模式：使用本地图片
-      if (mode === 'demo') {
-        console.log('🎭 Demo 模式：使用本地图片');
-        
-        // 模拟生成延迟
-        await new Promise(resolve => setTimeout(resolve, 800));
-        
-        // 根据图层ID使用对应的本地图片
-        const demoImageMap: Record<string, any> = {
-          'background-gradient': images.examples.layerBackground,
-          'skincare-bottle': images.examples.layerBottle,
-          'green-leaves': images.examples.layerLeaves,
-          'water-droplets': images.examples.layerDroplets,
-        };
-        
-        const demoImage = demoImageMap[material.id] || images.examples.generatedImage;
-        imageUri = Image.resolveAssetSource(demoImage).uri;
-        
-        console.log(`✅ 使用本地图片: ${material.layerName}`);
-      } 
-      // ⚡ Live 模式：调用真实 API
-      else {
-        // 根据图层类型确定生成尺寸
-        const imageSize = material.layerType === 'background' 
-          ? '768x1024'  // 背景层全尺寸
-          : '512x512';   // 主体层小尺寸
-        
-        console.log(`   生成尺寸: ${imageSize}`);
-        
-        const generateImageUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
-        const generateImageParams = {
-          prompt: material.prompt,
-          image_size: imageSize,
-        };
-        logApiRequest('generate-image (material)', generateImageUrl, generateImageParams);
-        
-        const response = await axios.post(generateImageUrl, generateImageParams, {
-          timeout: 120000,  // 120秒超时
-        });
-        
-        logApiResponse('generate-image (material)', response.status, response.data);
-        let imageBase64 = response.data.image_base64;
-        imageUri = imageBase64.startsWith('data:')
-          ? imageBase64
-          : `data:image/png;base64,${imageBase64}`;
-        
-        console.log(`✅ 素材生成成功: ${material.layerName}`);
-      }
+      console.log(`   生成尺寸: ${imageSize}`);
+      
+      const generateImageUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
+      const generateImageParams = {
+        prompt: material.prompt,
+        image_size: imageSize,
+      };
+      logApiRequest('generate-image (material)', generateImageUrl, generateImageParams);
+      
+      const response = await axios.post(generateImageUrl, generateImageParams, {
+        timeout: 120000,  // 120秒超时
+      });
+      
+      logApiResponse('generate-image (material)', response.status, response.data);
+      let imageBase64 = response.data.image_base64;
+      const imageUri = imageBase64.startsWith('data:')
+        ? imageBase64
+        : `data:image/png;base64,${imageBase64}`;
+      
+      console.log(`✅ 素材生成成功: ${material.layerName}`);
       
       // 更新 media-uploader 的 slot
       updateSlotInUploader(componentId, material.id, (slot: any) => ({
@@ -385,50 +352,32 @@ const EditScreen = ({ navigation, route }: any) => {
     }
     
     console.log(`\n🎨 开始抠图: ${material.layerName}`);
-    console.log(`   模式: ${mode}`);
     
     setGeneratingMaterialIds(prev => new Set(prev).add(material.id));
     
     try {
-      let transparentUri: string;
+      // 提取 base64 数据
+      const base64Data = material.uri.includes(',')
+        ? material.uri.split(',')[1]
+        : material.uri;
       
-      // 🔥 Demo 模式：跳过抠图，直接标记为已完成
-      if (mode === 'demo') {
-        console.log('🎭 Demo 模式：跳过抠图操作');
-        
-        // 模拟处理延迟
-        await new Promise(resolve => setTimeout(resolve, 500));
-        
-        // Demo 模式下的图层素材已经是透明背景了，直接使用原图
-        transparentUri = material.uri;
-        
-        console.log(`✅ Demo 模式：已标记为透明背景`);
-      }
-      // ⚡ Live 模式：调用真实 API
-      else {
-        // 提取 base64 数据
-        const base64Data = material.uri.includes(',')
-          ? material.uri.split(',')[1]
-          : material.uri;
-        
-        console.log(`   调用抠图接口...`);
-        
-        const removeBgUrl = `${LIVE_SERVER_BASE_URL}/remove-background`;
-        const removeBgParams = { image_base64: base64Data };
-        logApiRequest('remove-background (material)', removeBgUrl, removeBgParams);
-        
-        const response = await axios.post(removeBgUrl, removeBgParams, {
-          timeout: 60000,  // 60秒超时
-        });
-        
-        logApiResponse('remove-background (material)', response.status, response.data);
-        const transparentBase64 = response.data.image_base64;
-        transparentUri = transparentBase64.startsWith('data:')
-          ? transparentBase64
-          : `data:image/png;base64,${transparentBase64}`;
-        
-        console.log(`✅ 抠图完成: ${material.layerName}`);
-      }
+      console.log(`   调用抠图接口...`);
+      
+      const removeBgUrl = `${LIVE_SERVER_BASE_URL}/remove-background`;
+      const removeBgParams = { image_base64: base64Data };
+      logApiRequest('remove-background (material)', removeBgUrl, removeBgParams);
+      
+      const response = await axios.post(removeBgUrl, removeBgParams, {
+        timeout: 60000,  // 60秒超时
+      });
+      
+      logApiResponse('remove-background (material)', response.status, response.data);
+      const transparentBase64 = response.data.image_base64;
+      const transparentUri = transparentBase64.startsWith('data:')
+        ? transparentBase64
+        : `data:image/png;base64,${transparentBase64}`;
+      
+      console.log(`✅ 抠图完成: ${material.layerName}`);
       
       // 更新 media-uploader 的 slot
       updateSlotInUploader(componentId, material.id, (slot: any) => ({
@@ -498,7 +447,6 @@ const EditScreen = ({ navigation, route }: any) => {
    */
   const handleGenerateAllMaterials = useCallback(async (componentId: string) => {
     console.log(`\n🚀 一键生成所有素材: ${componentId}`);
-    console.log(`   模式: ${mode}`);
     
     // 从 componentState 获取素材列表
     const uploaderState = componentState[componentId];
@@ -507,8 +455,8 @@ const EditScreen = ({ navigation, route }: any) => {
       return;
     }
     
-    // 查找所有待生成的素材
-    const pendingSlots = uploaderState.filter(slot => !slot.uri && slot.metadata?.prompt);
+    // 查找所有待生成的素材（没有uri也没有imageSource的）
+    const pendingSlots = uploaderState.filter(slot => !slot.uri && !slot.imageSource && slot.metadata?.prompt);
     
     if (pendingSlots.length === 0) {
       Alert.alert('提示', '所有素材已生成完成');
@@ -520,63 +468,7 @@ const EditScreen = ({ navigation, route }: any) => {
       console.log(`   - [${i + 1}] ${slot.label}`);
     });
     
-    // 🔥 Demo 模式：直接使用本地图片，无需确认
-    if (mode === 'demo') {
-      console.log('🎭 Demo 模式：使用本地图片批量生成');
-      
-      try {
-        // 本地图片映射
-        const demoImageMap: Record<string, any> = {
-          'background-gradient': images.examples.layerBackground,
-          'skincare-bottle': images.examples.layerBottle,
-          'green-leaves': images.examples.layerLeaves,
-          'water-droplets': images.examples.layerDroplets,
-        };
-        
-        // 模拟批量生成过程
-        for (const slot of pendingSlots) {
-          const slotId = slot.id;
-          
-          setGeneratingMaterialIds(prev => new Set(prev).add(slotId));
-          
-          // 模拟生成延迟
-          await new Promise(resolve => setTimeout(resolve, 600));
-          
-          const demoImage = demoImageMap[slotId] || images.examples.generatedImage;
-          const imageUri = Image.resolveAssetSource(demoImage).uri;
-          
-          // 更新 slot
-          updateSlotInUploader(componentId, slotId, (s: any) => ({
-            ...s,
-            uri: imageUri,
-            custom: false,
-            metadata: {
-              ...s.metadata,
-              generatedAt: Date.now(),
-              originalUri: imageUri,
-            }
-          }));
-          
-          setGeneratingMaterialIds(prev => {
-            const next = new Set(prev);
-            next.delete(slotId);
-            return next;
-          });
-          
-          console.log(`   ✅ ${slot.label} 加载完成`);
-        }
-        
-        console.log('✅ Demo 批量生成完成');
-        Alert.alert('完成', '所有素材已加载');
-        
-      } catch (error) {
-        console.error('Demo 批量生成失败:', error);
-      }
-      
-      return;
-    }
-    
-    // ⚡ Live 模式：显示确认对话框
+    // 显示确认对话框
     Alert.alert(
       '批量生成',
       `将并行生成 ${pendingSlots.length} 个素材，预计耗时 ${pendingSlots.length * 12} 秒`,
@@ -660,18 +552,18 @@ const EditScreen = ({ navigation, route }: any) => {
         }
       ]
     );
-  }, [mode, componentState, updateSlotInUploader]);
+  }, [componentState, updateSlotInUploader]);
 
   const compilePayload = useCallback(
     () => ({
-      mode,
+      mode: 'live',
       generatedPrompt,
       uiState: componentState,
       layoutMeta: layoutConfig.meta,
       selectedOptionsFromChat,
       chatHistory,
     }),
-    [mode, generatedPrompt, componentState, layoutConfig, selectedOptionsFromChat, chatHistory],
+    [generatedPrompt, componentState, layoutConfig, selectedOptionsFromChat, chatHistory],
   );
 
   const buildStableDiffusionPrompt = useCallback(() => {
@@ -727,86 +619,10 @@ const EditScreen = ({ navigation, route }: any) => {
     return lines.join('\n');
   }, [compilePayload, layoutConfig]);
 
+
   const handleGenerate = async () => {
     const payload = compilePayload();
     setGenerationContextInStore(payload);
-
-    if (mode === 'demo') {
-      console.log('\n🎭 Demo 模式：生成预览');
-      console.log('Payload:', payload);
-      
-      // 🔥 Demo模式使用组装流程
-      const componentId = findMediaUploaderComponentId();
-      if (componentId && params.layerPlan) {
-        console.log('   使用素材组装模式');
-        
-        const uploaderState = componentState[componentId];
-        if (Array.isArray(uploaderState)) {
-          const { materialToCollectionData } = await import('../types/material');
-          const { extractMaterialsFromUploader } = await import('../utils/materialIntegration');
-          
-          // 🔥 预加载素材：为所有没有图像的素材分配本地图片
-          const demoImageMap: Record<string, any> = {
-            'background-gradient': images.examples.layerBackground,
-            'skincare-bottle': images.examples.layerBottle,
-            'green-leaves': images.examples.layerLeaves,
-            'water-droplets': images.examples.layerDroplets,
-          };
-          
-          const updatedUploaderState = uploaderState.map(slot => {
-            if (!slot.uri && slot.enabled !== false) {
-              const demoImage = demoImageMap[slot.id] || images.examples.generatedImage;
-              const imageUri = Image.resolveAssetSource(demoImage).uri;
-              console.log(`   📦 预加载素材: ${slot.label} -> 本地图片`);
-              return {
-                ...slot,
-                uri: imageUri,
-              };
-            }
-            return slot;
-          });
-          
-          // 更新state以反映预加载的素材
-          setComponentState(prev => ({
-            ...prev,
-            [componentId]: updatedUploaderState,
-          }));
-          
-          const materials = extractMaterialsFromUploader(updatedUploaderState);
-          const materialsCollectionData = materials.map(m => materialToCollectionData(m));
-          
-          console.log(`   ✅ 素材预加载完成: ${materialsCollectionData.length} 个`);
-          
-          navigation.navigate('LoadingScreen', {
-            autoNavigate: false,
-            statusText: '正在组装演示画布...',
-            compositionMode: true,
-            layerPlan: params.layerPlan,
-            materialsData: materialsCollectionData,
-            originalPayload: payload,
-            isDemo: true,  // 🔥 标记为demo
-          });
-          return;
-        }
-      }
-      
-      // 降级：使用旧的demo流程
-      console.log('   使用旧demo流程');
-      navigation.navigate('LoadingScreen', {
-        destination: 'PreviewScreen',
-        duration: 1800,
-        destinationParams: {
-          stableDiffusionPrompt: {
-            positive: DEMO_V2_GENERATED_PROMPT,
-            negative: '',
-            raw: DEMO_V2_GENERATED_PROMPT,
-          },
-          generationContext: payload,
-          isDemo: true,
-        },
-      });
-      return;
-    }
 
     setIsSubmitting(true);
 
@@ -830,7 +646,7 @@ const EditScreen = ({ navigation, route }: any) => {
         
         console.log(`   素材数量: ${uploaderState.length}`);
         uploaderState.forEach((slot, i) => {
-          console.log(`   - [${i + 1}] ${slot.label}: ${slot.uri ? '已准备' : '待处理'}`);
+          console.log(`   - [${i + 1}] ${slot.label}: ${(slot.imageSource || slot.uri) ? '已准备' : '待处理'}`);
         });
         
         // 提取素材收集数据
@@ -846,7 +662,7 @@ const EditScreen = ({ navigation, route }: any) => {
         navigation.navigate('LoadingScreen', {
           autoNavigate: false,
           statusText: '正在生成背景图...',
-          compositionMode: true,  // 🔥 标记为组装模式
+          compositionMode: true,
           layerPlan: params.layerPlan,
           materialsData: materialsCollectionData,
           originalPayload: payload,
@@ -1031,9 +847,6 @@ const EditScreen = ({ navigation, route }: any) => {
               styles.navTitle,
               isTablet && styles.navTitleTablet,
             ]}>编辑页面</Text>
-            <View style={[styles.modeBadge, mode === 'demo' ? styles.modeBadgeDemo : styles.modeBadgeLive]}>
-              <Text style={styles.modeBadgeText}>{mode === 'demo' ? 'Demo' : 'Live'}</Text>
-            </View>
           </View>
           <TouchableOpacity>
             <Image source={images.icons.profile} style={[
@@ -1313,23 +1126,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '500',
     color: '#000',
-  },
-  modeBadge: {
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    marginLeft: 8,
-  },
-  modeBadgeDemo: {
-    backgroundColor: '#EFE8FF',
-  },
-  modeBadgeLive: {
-    backgroundColor: '#E2F6F0',
-  },
-  modeBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#4A4A4A',
   },
   profileIcon: {
     width: 24,

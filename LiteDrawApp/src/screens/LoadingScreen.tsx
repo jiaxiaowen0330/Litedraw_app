@@ -23,6 +23,7 @@ import { PreviewImageLayer } from '../types/preview';
 import { LIVE_SERVER_BASE_URL } from '../config/api';
 import { images } from '../assets/images';
 import { logApiRequest, logApiResponse, logApiError } from '../utils/apiLogger';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 interface GenerationPipelineParams {
   promptForLLM: string;
@@ -69,14 +70,15 @@ const LoadingScreen = ({ navigation, route }: any) => {
   const pipeline: GenerationPipelineParams | undefined = params.pipeline;
   const layerPlan: LayerGenerationPlan | undefined = params.layerPlan;
   const originalPayload = params.originalPayload;
-  const compositionMode = params.compositionMode || false;  // 🔥 组装模式
-  const materialsData = params.materialsData || [];  // 🔥 素材数据
-  const isDemo = params.isDemo || false;  // 🔥 新增：demo标记
+  const compositionMode = params.compositionMode || false;
+  const materialsData = params.materialsData || [];
 
   const [statusText, setStatusText] = useState<string>(
     params.statusText ?? '正在为您的创意生成专属界面',
   );
   const [progress, setProgress] = useState<number>(0);
+  
+  const { isTablet, isLandscape } = useResponsiveLayout();
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const scaleAnim = useRef(new Animated.Value(0.8)).current;
@@ -382,7 +384,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
                 const transparentImageBase64 = removeBgResponse.data?.image_base64;
                 if (transparentImageBase64) {
                   imageBase64 = transparentImageBase64;
-                  console.log(`  ✅ 背景移除完成，新 base64 长度: ${imageBase64.length}`);
+                  console.log(`  ✅ 背景移除完成，新 base64 长度: ${transparentImageBase64.length}`);
                   
                   // 检查是否有警告（例如 rembg 未安装）
                   if (removeBgResponse.data?.warning) {
@@ -399,6 +401,10 @@ const LoadingScreen = ({ navigation, route }: any) => {
             }
 
             // 转换为完整的 data URI 格式
+            if (!imageBase64) {
+              throw new Error(`图层 ${task.layer_name} 生成失败：未返回图像数据`);
+            }
+            
             const imageDataUri = imageBase64.startsWith('data:')
               ? imageBase64
               : `data:image/png;base64,${imageBase64}`;
@@ -592,50 +598,31 @@ const LoadingScreen = ({ navigation, route }: any) => {
         
         // 如果背景素材没有准备好，生成一个
         if (!backgroundImageUri && backgroundTask) {
-          if (isDemo) {
-            // 🎭 Demo模式：使用示例图片
-            console.log('🎭 Demo模式：使用示例背景');
-            const { Image: RNImage } = await import('react-native');
-            backgroundImageUri = RNImage.resolveAssetSource(images.examples.layerBackground).uri;
-            
-            // 模拟生成延迟
-            await new Promise(resolve => setTimeout(resolve, 800));
-            console.log('✅ 示例背景已加载');
-          } else {
-            // 真实模式：调用API生成
-            console.log('🖼️ 背景层未准备，开始生成...');
-            setStatusText('正在生成背景图...');  // 🔥 只有真正生成时才改文本
-            
-            const imageSize = '768x1024';
-            const bgGenerateUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
-            const bgGenerateParams = {
-              prompt: backgroundTask.prompt,
-              image_size: imageSize,
-            };
-            logApiRequest('generate-image (background)', bgGenerateUrl, bgGenerateParams);
-            
-            const response = await axios.post(bgGenerateUrl, bgGenerateParams, {
-              timeout: 120000,
-            });
-            
-            logApiResponse('generate-image (background)', response.status, response.data);
-            const imageBase64 = response.data.image_base64;
-            backgroundImageUri = imageBase64.startsWith('data:')
-              ? imageBase64
-              : `data:image/png;base64,${imageBase64}`;
-            
-            console.log('✅ 背景层生成完成');
-          }
+          console.log('🖼️ 背景层未准备，开始生成...');
+          setStatusText('正在生成背景图...');
+          
+          const imageSize = '768x1024';
+          const bgGenerateUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
+          const bgGenerateParams = {
+            prompt: backgroundTask.prompt,
+            image_size: imageSize,
+          };
+          logApiRequest('generate-image (background)', bgGenerateUrl, bgGenerateParams);
+          
+          const response = await axios.post(bgGenerateUrl, bgGenerateParams, {
+            timeout: 120000,
+          });
+          
+          logApiResponse('generate-image (background)', response.status, response.data);
+          const imageBase64 = response.data.image_base64;
+          backgroundImageUri = imageBase64.startsWith('data:')
+            ? imageBase64
+            : `data:image/png;base64,${imageBase64}`;
+          
+          console.log('✅ 背景层生成完成');
         } else if (backgroundImageUri) {
           console.log('✅ 背景层已准备好');
-          setStatusText('背景素材已准备，跳过生成');  // 🔥 明确告知用户
-        }
-        
-        // 🔥 Demo模式：如果仍然没有背景，使用默认背景
-        if (!backgroundImageUri && isDemo) {
-          console.log('⚠️ Demo模式：使用默认背景图');
-          const { Image: RNImage } = await import('react-native');
-          backgroundImageUri = RNImage.resolveAssetSource(images.examples.generatedImage).uri;
+          setStatusText('背景素材已准备，跳过生成');
         }
         
         setProgress(0.5);
@@ -646,7 +633,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
         setStatusText('正在收集已准备的素材...');
         
         const enabledMaterials = materialsData.filter(
-          (m: any) => m.enabled && m.uri && m.layerType !== 'background'
+          (m: any) => m.enabled && (m.imageSource || m.uri) && m.layerType !== 'background'
         );
         
         console.log(`\n📦 收集启用的素材: ${enabledMaterials.length} 个`);
@@ -659,16 +646,16 @@ const LoadingScreen = ({ navigation, route }: any) => {
         setProgress(0.7);
         
         // ====================================
-        // Step 2.5: 可选 - 对未抠图的素材进行抠图 🔥
+        // Step 2.5: 可选 - 对未抠图的素材进行抠图
         // ====================================
         const needsRemoveBg = enabledMaterials.filter(
           (m: any) => !m.hasTransparentBg && m.layerType !== 'background'
         );
         
-        if (needsRemoveBg.length > 0 && !isDemo) {
+        if (needsRemoveBg.length > 0) {
           console.log(`\n✂️ 检测到 ${needsRemoveBg.length} 个素材需要抠图`);
           
-          // 🔥 可配置：是否自动抠图
+          // 可配置：是否自动抠图
           const autoRemoveBackground = false;  // 设为 true 则自动抠图
           
           if (autoRemoveBackground) {
@@ -899,8 +886,14 @@ const LoadingScreen = ({ navigation, route }: any) => {
         >
 
           {/* 加载文字 */}
-          <Text style={styles.loadingTitle}>LiteDraw AI</Text>
-          <Text style={styles.loadingSubtitle}>{statusText}</Text>
+          <Text style={[
+            styles.loadingTitle,
+            isTablet && styles.loadingTitleTablet,
+          ]}>LiteDraw AI</Text>
+          <Text style={[
+            styles.loadingSubtitle,
+            isTablet && styles.loadingSubtitleTablet,
+          ]}>{statusText}</Text>
 
           {/* 动态点点 */}
           <View style={styles.dotsContainer}>
@@ -934,7 +927,10 @@ const LoadingScreen = ({ navigation, route }: any) => {
           </View>
 
           {/* 进度条 */}
-          <View style={styles.progressContainer}>
+          <View style={[
+            styles.progressContainer,
+            isLandscape && isTablet && styles.progressContainerTablet,
+          ]}>
             <View style={styles.progressBar}>
               <Animated.View 
                 style={[
@@ -1060,6 +1056,16 @@ const styles = StyleSheet.create({
     right: '15%',
     bottom: 20,
     opacity: 0.3,
+  },
+  // 🔥 平板专用样式
+  loadingTitleTablet: {
+    fontSize: 36,
+  },
+  loadingSubtitleTablet: {
+    fontSize: 18,
+  },
+  progressContainerTablet: {
+    width: '60%',
   },
 });
 

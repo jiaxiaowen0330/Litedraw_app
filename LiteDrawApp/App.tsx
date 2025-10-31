@@ -18,7 +18,7 @@ const Stack = createStackNavigator();
 
 function App() {
   return (
-    <AppConfigProvider defaultDemoMode={true}>
+    <AppConfigProvider>
       <NavigationContainer>
         <Stack.Navigator 
           initialRouteName="ChatScreen"
