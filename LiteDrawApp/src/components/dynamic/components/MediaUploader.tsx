@@ -8,6 +8,7 @@ import {
   Image,
   Switch,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { images } from '../../../assets/images';
 import {
@@ -22,6 +23,7 @@ interface MediaUploaderProps {
   onChange: (value: MediaUploaderSlotState[]) => void;
   onSlotClick?: (slotId: string) => void;  // 🔥 点击插槽回调
   onGenerateAll?: () => void;  // 🔥 一键生成所有素材回调
+  generatingMaterialIds?: Set<string>;  // 🔥 正在生成的素材ID集合
 }
 
 const DEFAULT_TOGGLE_LABEL = '用户上传';
@@ -34,6 +36,7 @@ const MediaUploader: React.FC<MediaUploaderProps> = ({
   onChange,
   onSlotClick,
   onGenerateAll,
+  generatingMaterialIds,
 }) => {
   const slots = useMemo(() => {
     const valueMap = new Map<string, MediaUploaderSlotState>();
@@ -262,6 +265,14 @@ const MediaUploader: React.FC<MediaUploaderProps> = ({
                     <Text style={styles.placeholderHint}>{placeholderLabel}</Text>
                   </View>
                 )}
+                
+                {/* 🔥 生成中的 Loading 遮罩 */}
+                {generatingMaterialIds?.has(slot.id) && (
+                  <View style={styles.loadingOverlay}>
+                    <ActivityIndicator size="large" color="#7667FA" />
+                    <Text style={styles.loadingText}>生成中...</Text>
+                  </View>
+                )}
               </TouchableOpacity>
 
               <Text style={styles.slotLabel}>{slot.label}</Text>
@@ -388,6 +399,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 10,
     overflow: 'hidden',
+    position: 'relative',
   },
   thumbnailImage: {
     width: '100%',
@@ -446,5 +458,23 @@ const styles = StyleSheet.create({
   },
   actionIconDisabled: {
     tintColor: '#C4C4C4',
+  },
+  loadingOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(246, 244, 255, 0.95)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    gap: 8,
+  } as any,
+  loadingText: {
+    fontSize: 12,
+    color: '#7667FA',
+    fontWeight: '600',
+    marginTop: 8,
   },
 });

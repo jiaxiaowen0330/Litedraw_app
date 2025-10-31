@@ -33,6 +33,7 @@ import {
   injectLayerPlanToLayout, 
   createMaterialFromSlot 
 } from '../utils/materialIntegration';
+import { logApiRequest, logApiResponse, logApiError } from '../utils/apiLogger';
 
 interface EditScreenRouteParams {
   layoutConfig?: DynamicLayoutConfig;
@@ -202,30 +203,61 @@ const EditScreen = ({ navigation, route }: any) => {
     
     console.log(`\n✨ 开始生成素材: ${material.layerName}`);
     console.log(`   提示词: ${material.prompt.substring(0, 80)}...`);
+    console.log(`   模式: ${mode}`);
     
     setGeneratingMaterialIds(prev => new Set(prev).add(material.id));
     
     try {
-      // 根据图层类型确定生成尺寸
-      const imageSize = material.layerType === 'background' 
-        ? '768x1024'  // 背景层全尺寸
-        : '512x512';   // 主体层小尺寸
+      let imageUri: string;
       
-      console.log(`   生成尺寸: ${imageSize}`);
-      
-      const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-image`, {
-        prompt: material.prompt,
-        image_size: imageSize,
-      }, {
-        timeout: 120000,  // 120秒超时
-      });
-      
-      let imageBase64 = response.data.image_base64;
-      const imageUri = imageBase64.startsWith('data:')
-        ? imageBase64
-        : `data:image/png;base64,${imageBase64}`;
-      
-      console.log(`✅ 素材生成成功: ${material.layerName}`);
+      // 🔥 Demo 模式：使用本地图片
+      if (mode === 'demo') {
+        console.log('🎭 Demo 模式：使用本地图片');
+        
+        // 模拟生成延迟
+        await new Promise(resolve => setTimeout(resolve, 800));
+        
+        // 根据图层ID使用对应的本地图片
+        const demoImageMap: Record<string, any> = {
+          'background-gradient': images.examples.layerBackground,
+          'skincare-bottle': images.examples.layerBottle,
+          'green-leaves': images.examples.layerLeaves,
+          'water-droplets': images.examples.layerDroplets,
+        };
+        
+        const demoImage = demoImageMap[material.id] || images.examples.generatedImage;
+        imageUri = Image.resolveAssetSource(demoImage).uri;
+        
+        console.log(`✅ 使用本地图片: ${material.layerName}`);
+      } 
+      // ⚡ Live 模式：调用真实 API
+      else {
+        // 根据图层类型确定生成尺寸
+        const imageSize = material.layerType === 'background' 
+          ? '768x1024'  // 背景层全尺寸
+          : '512x512';   // 主体层小尺寸
+        
+        console.log(`   生成尺寸: ${imageSize}`);
+        
+        const generateImageUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
+        const generateImageParams = {
+          prompt: material.prompt,
+          image_size: imageSize,
+        };
+        logApiRequest('generate-image (material)', generateImageUrl, generateImageParams);
+        
+        const response = await axios.post(generateImageUrl, generateImageParams, {
+          timeout: 120000,  // 120秒超时
+        });
+        
+        logApiResponse('generate-image (material)', response.status, response.data);
+        let imageBase64 = response.data.image_base64;
+        imageUri = imageBase64.startsWith('data:')
+          ? imageBase64
+          : `data:image/png;base64,${imageBase64}`;
+        
+        console.log(`✅ 素材生成成功: ${material.layerName}`);
+      }
       
       // 更新 media-uploader 的 slot
       updateSlotInUploader(componentId, material.id, (slot: any) => ({
@@ -253,6 +285,11 @@ const EditScreen = ({ navigation, route }: any) => {
       
     } catch (error: any) {
       console.error(`❌ 素材生成失败: ${material.layerName}`, error);
+      
+      // 记录API错误
+      if (axios.isAxiosError(error)) {
+        logApiError('generate-image (material)', error);
+      }
       
       const errorMessage = axios.isAxiosError(error)
         ? error.response?.data?.error || error.message
@@ -341,29 +378,50 @@ const EditScreen = ({ navigation, route }: any) => {
     }
     
     console.log(`\n🎨 开始抠图: ${material.layerName}`);
+    console.log(`   模式: ${mode}`);
     
     setGeneratingMaterialIds(prev => new Set(prev).add(material.id));
     
     try {
-      // 提取 base64 数据
-      const base64Data = material.uri.includes(',')
-        ? material.uri.split(',')[1]
-        : material.uri;
+      let transparentUri: string;
       
-      console.log(`   调用抠图接口...`);
-      
-      const response = await axios.post(`${LIVE_SERVER_BASE_URL}/remove-background`, {
-        image_base64: base64Data,
-      }, {
-        timeout: 60000,  // 60秒超时
-      });
-      
-      const transparentBase64 = response.data.image_base64;
-      const transparentUri = transparentBase64.startsWith('data:')
-        ? transparentBase64
-        : `data:image/png;base64,${transparentBase64}`;
-      
-      console.log(`✅ 抠图完成: ${material.layerName}`);
+      // 🔥 Demo 模式：跳过抠图，直接标记为已完成
+      if (mode === 'demo') {
+        console.log('🎭 Demo 模式：跳过抠图操作');
+        
+        // 模拟处理延迟
+        await new Promise(resolve => setTimeout(resolve, 500));
+        
+        // Demo 模式下的图层素材已经是透明背景了，直接使用原图
+        transparentUri = material.uri;
+        
+        console.log(`✅ Demo 模式：已标记为透明背景`);
+      }
+      // ⚡ Live 模式：调用真实 API
+      else {
+        // 提取 base64 数据
+        const base64Data = material.uri.includes(',')
+          ? material.uri.split(',')[1]
+          : material.uri;
+        
+        console.log(`   调用抠图接口...`);
+        
+        const removeBgUrl = `${LIVE_SERVER_BASE_URL}/remove-background`;
+        const removeBgParams = { image_base64: base64Data };
+        logApiRequest('remove-background (material)', removeBgUrl, removeBgParams);
+        
+        const response = await axios.post(removeBgUrl, removeBgParams, {
+          timeout: 60000,  // 60秒超时
+        });
+        
+        logApiResponse('remove-background (material)', response.status, response.data);
+        const transparentBase64 = response.data.image_base64;
+        transparentUri = transparentBase64.startsWith('data:')
+          ? transparentBase64
+          : `data:image/png;base64,${transparentBase64}`;
+        
+        console.log(`✅ 抠图完成: ${material.layerName}`);
+      }
       
       // 更新 media-uploader 的 slot
       updateSlotInUploader(componentId, material.id, (slot: any) => ({
@@ -389,6 +447,11 @@ const EditScreen = ({ navigation, route }: any) => {
       
     } catch (error: any) {
       console.error(`❌ 抠图失败: ${material.layerName}`, error);
+      
+      // 记录API错误
+      if (axios.isAxiosError(error)) {
+        logApiError('remove-background (material)', error);
+      }
       
       const errorMessage = axios.isAxiosError(error)
         ? error.response?.data?.error || error.message
@@ -428,6 +491,7 @@ const EditScreen = ({ navigation, route }: any) => {
    */
   const handleGenerateAllMaterials = useCallback(async (componentId: string) => {
     console.log(`\n🚀 一键生成所有素材: ${componentId}`);
+    console.log(`   模式: ${mode}`);
     
     // 从 componentState 获取素材列表
     const uploaderState = componentState[componentId];
@@ -449,6 +513,63 @@ const EditScreen = ({ navigation, route }: any) => {
       console.log(`   - [${i + 1}] ${slot.label}`);
     });
     
+    // 🔥 Demo 模式：直接使用本地图片，无需确认
+    if (mode === 'demo') {
+      console.log('🎭 Demo 模式：使用本地图片批量生成');
+      
+      try {
+        // 本地图片映射
+        const demoImageMap: Record<string, any> = {
+          'background-gradient': images.examples.layerBackground,
+          'skincare-bottle': images.examples.layerBottle,
+          'green-leaves': images.examples.layerLeaves,
+          'water-droplets': images.examples.layerDroplets,
+        };
+        
+        // 模拟批量生成过程
+        for (const slot of pendingSlots) {
+          const slotId = slot.id;
+          
+          setGeneratingMaterialIds(prev => new Set(prev).add(slotId));
+          
+          // 模拟生成延迟
+          await new Promise(resolve => setTimeout(resolve, 600));
+          
+          const demoImage = demoImageMap[slotId] || images.examples.generatedImage;
+          const imageUri = Image.resolveAssetSource(demoImage).uri;
+          
+          // 更新 slot
+          updateSlotInUploader(componentId, slotId, (s: any) => ({
+            ...s,
+            uri: imageUri,
+            custom: false,
+            metadata: {
+              ...s.metadata,
+              generatedAt: Date.now(),
+              originalUri: imageUri,
+            }
+          }));
+          
+          setGeneratingMaterialIds(prev => {
+            const next = new Set(prev);
+            next.delete(slotId);
+            return next;
+          });
+          
+          console.log(`   ✅ ${slot.label} 加载完成`);
+        }
+        
+        console.log('✅ Demo 批量生成完成');
+        Alert.alert('完成', '所有素材已加载');
+        
+      } catch (error) {
+        console.error('Demo 批量生成失败:', error);
+      }
+      
+      return;
+    }
+    
+    // ⚡ Live 模式：显示确认对话框
     Alert.alert(
       '批量生成',
       `将并行生成 ${pendingSlots.length} 个素材，预计耗时 ${pendingSlots.length * 12} 秒`,
@@ -473,13 +594,18 @@ const EditScreen = ({ navigation, route }: any) => {
                   
                   console.log(`   ✨ 生成 ${slot.label}...`);
                   
-                  const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-image`, {
+                  const batchGenerateUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
+                  const batchGenerateParams = {
                     prompt: prompt,
                     image_size: imageSize,
-                  }, {
+                  };
+                  logApiRequest('generate-image (batch)', batchGenerateUrl, batchGenerateParams);
+                  
+                  const response = await axios.post(batchGenerateUrl, batchGenerateParams, {
                     timeout: 120000,
                   });
                   
+                  logApiResponse('generate-image (batch)', response.status, response.data);
                   let imageBase64 = response.data.image_base64;
                   const imageUri = imageBase64.startsWith('data:')
                     ? imageBase64
@@ -499,8 +625,13 @@ const EditScreen = ({ navigation, route }: any) => {
                   
                   console.log(`   ✅ ${slot.label} 生成完成`);
                   
-                } catch (error) {
+                } catch (error: any) {
                   console.error(`   ❌ ${slot.label} 生成失败:`, error);
+                  
+                  // 记录API错误
+                  if (axios.isAxiosError(error)) {
+                    logApiError('generate-image (batch)', error);
+                  }
                 } finally {
                   setGeneratingMaterialIds(prev => {
                     const next = new Set(prev);
@@ -522,7 +653,7 @@ const EditScreen = ({ navigation, route }: any) => {
         }
       ]
     );
-  }, [componentState, updateSlotInUploader]);
+  }, [mode, componentState, updateSlotInUploader]);
 
   const compilePayload = useCallback(
     () => ({
@@ -607,8 +738,37 @@ const EditScreen = ({ navigation, route }: any) => {
           const { materialToCollectionData } = await import('../types/material');
           const { extractMaterialsFromUploader } = await import('../utils/materialIntegration');
           
-          const materials = extractMaterialsFromUploader(uploaderState);
+          // 🔥 预加载素材：为所有没有图像的素材分配本地图片
+          const demoImageMap: Record<string, any> = {
+            'background-gradient': images.examples.layerBackground,
+            'skincare-bottle': images.examples.layerBottle,
+            'green-leaves': images.examples.layerLeaves,
+            'water-droplets': images.examples.layerDroplets,
+          };
+          
+          const updatedUploaderState = uploaderState.map(slot => {
+            if (!slot.uri && slot.enabled !== false) {
+              const demoImage = demoImageMap[slot.id] || images.examples.generatedImage;
+              const imageUri = Image.resolveAssetSource(demoImage).uri;
+              console.log(`   📦 预加载素材: ${slot.label} -> 本地图片`);
+              return {
+                ...slot,
+                uri: imageUri,
+              };
+            }
+            return slot;
+          });
+          
+          // 更新state以反映预加载的素材
+          setComponentState(prev => ({
+            ...prev,
+            [componentId]: updatedUploaderState,
+          }));
+          
+          const materials = extractMaterialsFromUploader(updatedUploaderState);
           const materialsCollectionData = materials.map(m => materialToCollectionData(m));
+          
+          console.log(`   ✅ 素材预加载完成: ${materialsCollectionData.length} 个`);
           
           navigation.navigate('LoadingScreen', {
             autoNavigate: false,
@@ -697,15 +857,19 @@ const EditScreen = ({ navigation, route }: any) => {
 
         console.log('📊 正在请求图层分析...');
 
+        const analyzeLayerUrl = `${LIVE_SERVER_BASE_URL}/analyze-layer-plan`;
+        logApiRequest('analyze-layer-plan', analyzeLayerUrl, analysisPayload);
+        
         const response = await axios.post<LayerGenerationPlan>(
-          `${LIVE_SERVER_BASE_URL}/analyze-layer-plan`,
+          analyzeLayerUrl,
           analysisPayload,
           {
             headers: { 'Content-Type': 'application/json' },
             timeout: 60000,
           }
         );
-
+        
+        logApiResponse('analyze-layer-plan', response.status, response.data);
         const layerPlan = response.data;
 
         console.log('✅ 图层分析完成');
@@ -721,6 +885,11 @@ const EditScreen = ({ navigation, route }: any) => {
 
     } catch (error: any) {
       console.error('❌ 生成失败:', error);
+      
+      // 记录API错误
+      if (axios.isAxiosError(error)) {
+        logApiError('analyze-layer-plan/generate', error);
+      }
       
       let errorMessage = '生成失败，请稍后重试。';
       
@@ -837,6 +1006,7 @@ const EditScreen = ({ navigation, route }: any) => {
             onStateChange={handleComponentChange}
             onSlotClick={params.layerPlan ? handleOpenMaterialDetail : undefined}
             onGenerateAll={params.layerPlan ? handleGenerateAllMaterials : undefined}
+            generatingMaterialIds={generatingMaterialIds}  // 🔥 传递生成状态
           />
         </ScrollView>
 
@@ -1020,6 +1190,7 @@ const initializeState = (config: DynamicLayoutConfig): Record<string, any> => {
                   enabled: slot.defaultEnabled ?? true,
                   uri: slot.defaultUri ?? null,
                   custom: false,
+                  metadata: slot.metadata ?? {},  // 🔥 保留 metadata
                 });
               }
               slotMap.delete(slot.id);
@@ -1046,6 +1217,7 @@ const initializeState = (config: DynamicLayoutConfig): Record<string, any> => {
                 enabled: slot.defaultEnabled ?? true,
                 uri: slot.defaultUri ?? null,
                 custom: false,
+                metadata: slot.metadata ?? {},  // 🔥 保留 metadata（包含 prompt 等信息）
               })) ?? [];
             initialState[component.id] = slots;
           }

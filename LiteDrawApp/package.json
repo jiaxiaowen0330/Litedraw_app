@@ -7,7 +7,15 @@
     "ios": "react-native run-ios",
     "lint": "eslint .",
     "start": "react-native start",
-    "test": "jest"
+    "test": "jest",
+    "generate-materials": "node scripts/generate-demo-materials.js",
+    "generate-materials:layers": "node scripts/generate-demo-materials.js --layers",
+    "generate-materials:variants": "node scripts/generate-demo-materials.js --variants",
+    "generate-materials:layout": "node scripts/generate-demo-materials.js --layout",
+    "generate-materials:dry-run": "node scripts/generate-demo-materials.js --dry-run",
+    "create-placeholders": "node scripts/create-placeholders.js",
+    "update-demo-config": "node scripts/update-demo-config.js",
+    "setup-demo": "npm run create-placeholders && npm run update-demo-config"
   },
   "dependencies": {
     "@react-native-community/slider": "^4.5.7",

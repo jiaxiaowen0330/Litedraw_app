@@ -17,6 +17,7 @@ interface DynamicRendererProps {
   onStateChange: (componentId: string, value: any) => void;
   onSlotClick?: (slotId: string, componentId: string) => void;  // 点击插槽回调
   onGenerateAll?: (componentId: string) => void;  // 🔥 一键生成回调
+  generatingMaterialIds?: Set<string>;  // 🔥 正在生成的素材ID集合
 }
 
 const DynamicRenderer: React.FC<DynamicRendererProps> = ({
@@ -25,6 +26,7 @@ const DynamicRenderer: React.FC<DynamicRendererProps> = ({
   onStateChange,
   onSlotClick,
   onGenerateAll,
+  generatingMaterialIds,
 }) => {
   return (
     <View style={styles.wrapper}>
@@ -45,6 +47,7 @@ const DynamicRenderer: React.FC<DynamicRendererProps> = ({
                 value => onStateChange(component.id, value),
                 onSlotClick,
                 onGenerateAll,  // 🔥 传递一键生成回调
+                generatingMaterialIds,  // 🔥 传递生成状态
               )}
             </View>
           ))}
@@ -62,6 +65,7 @@ const renderComponent = (
   onChange: (value: any) => void,
   onSlotClick?: (slotId: string, componentId: string) => void,
   onGenerateAll?: (componentId: string) => void,
+  generatingMaterialIds?: Set<string>,
 ) => {
   switch (component.type) {
     case 'info':
@@ -122,6 +126,7 @@ const renderComponent = (
           onChange={onChange}
           onSlotClick={onSlotClick ? (slotId) => onSlotClick(slotId, component.id) : undefined}
           onGenerateAll={onGenerateAll ? () => onGenerateAll(component.id) : undefined}
+          generatingMaterialIds={generatingMaterialIds}  // 🔥 传递生成状态
         />
       );
     default:

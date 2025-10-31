@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -7,6 +7,7 @@ import {
   PanResponder,
   Animated,
   GestureResponderEvent,
+  TouchableOpacity,
 } from 'react-native';
 import {
   PreviewBackgroundSettings,
@@ -71,6 +72,9 @@ const CanvasLayer: React.FC<{
     baseY: layer.transform.y,
     baseScale: layer.transform.scale,
   });
+  
+  // 缩放控制点的状态
+  const [isScaling, setIsScaling] = useState(false);
 
   useEffect(() => {
     translateX.setValue(layer.transform.x);
@@ -101,39 +105,21 @@ const CanvasLayer: React.FC<{
     });
   }, [layer.id, onUpdateTransform]);
 
+  // 主图层的拖动手势（移动位置）
   const panResponder = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => !layer.locked,
-        onPanResponderGrant: event => {
-          gestureRefs.current.initialPinchDistance = computeDistance(event);
+        onMoveShouldSetPanResponder: () => !layer.locked && !isScaling,
+        onPanResponderGrant: () => {
           gestureRefs.current.longPressTimer = setTimeout(() => {
             onSelectLayer(layer.id);
           }, 250);
         },
-        onPanResponderMove: (event, gestureState) => {
-          if (layer.locked) {
+        onPanResponderMove: (_event, gestureState) => {
+          if (layer.locked || isScaling) {
             return;
           }
-
-          const touches = event.nativeEvent.touches;
-          if (touches && touches.length >= 2) {
-            const distance = computeDistance(event);
-            if (!distance || !gestureRefs.current.initialPinchDistance) {
-              return;
-            }
-            const scaleRatio = distance / gestureRefs.current.initialPinchDistance;
-            const nextScale = clamp(
-              gestureRefs.current.baseScale * scaleRatio,
-              0.35,
-              performanceMode === 'lite' ? 2 : 4,
-            );
-            scale.setValue(nextScale);
-            gestureRefs.current.baseScale = nextScale;
-            return;
-          }
-
           translateX.setValue(gestureRefs.current.baseX + gestureState.dx);
           translateY.setValue(gestureRefs.current.baseY + gestureState.dy);
         },
@@ -176,7 +162,54 @@ const CanvasLayer: React.FC<{
           commitTransform();
         },
       }),
-    [commitTransform, handleTap, layer.id, layer.locked, onSelectLayer, scale, translateX, translateY, performanceMode],
+    [commitTransform, handleTap, layer.id, layer.locked, onSelectLayer, translateX, translateY, isScaling],
+  );
+
+  // 缩放控制点的拖动手势
+  const scaleHandlePanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => !layer.locked,
+        onPanResponderGrant: () => {
+          setIsScaling(true);
+        },
+        onPanResponderMove: (_event, gestureState) => {
+          if (layer.locked) {
+            return;
+          }
+          
+          // 计算拖动距离，对角线方向的距离用于计算缩放
+          const dragDistance = Math.sqrt(gestureState.dx * gestureState.dx + gestureState.dy * gestureState.dy);
+          const direction = gestureState.dx + gestureState.dy > 0 ? 1 : -1;
+          
+          // 每拖动100像素，缩放变化1倍
+          const scaleChange = (dragDistance * direction) / 100;
+          const nextScale = clamp(
+            gestureRefs.current.baseScale + scaleChange,
+            0.3,
+            performanceMode === 'lite' ? 3 : 5,
+          );
+          
+          scale.setValue(nextScale);
+        },
+        onPanResponderRelease: () => {
+          setIsScaling(false);
+          
+          // 提交最终的缩放值
+          const currentScale = (scale as any)._value;
+          gestureRefs.current.baseScale = currentScale;
+          commitTransform();
+        },
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderTerminate: () => {
+          setIsScaling(false);
+          const currentScale = (scale as any)._value;
+          gestureRefs.current.baseScale = currentScale;
+          commitTransform();
+        },
+      }),
+    [layer.locked, scale, commitTransform, performanceMode],
   );
 
   if (layer.hidden) {
@@ -232,6 +265,16 @@ const CanvasLayer: React.FC<{
         </View>
       )}
       {layer.locked ? <View style={styles.lockBadge}><Text style={styles.lockBadgeText}>锁定</Text></View> : null}
+      
+      {/* 缩放控制点 - 只在选中且未锁定时显示 */}
+      {isSelected && !layer.locked ? (
+        <View
+          {...scaleHandlePanResponder.panHandlers}
+          style={styles.scaleHandle}
+        >
+          <View style={styles.scaleHandleInner} />
+        </View>
+      ) : null}
     </Animated.View>
   );
 };
@@ -366,6 +409,29 @@ const styles = StyleSheet.create({
   lockBadgeText: {
     color: '#fff',
     fontSize: 10,
+  },
+  scaleHandle: {
+    position: 'absolute',
+    bottom: -12,
+    right: -12,
+    width: 32,
+    height: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 999,
+  },
+  scaleHandleInner: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#6552FF',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
+    elevation: 5,
   },
 });
 

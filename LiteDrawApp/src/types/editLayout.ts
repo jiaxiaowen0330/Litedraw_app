@@ -111,6 +111,14 @@ export interface MediaUploaderSlotConfig {
   defaultEnabled?: boolean;
   defaultUri?: string;
   removable?: boolean;
+  metadata?: {
+    layerType?: 'background' | 'subject' | 'decoration';
+    prompt?: string;
+    order?: number;
+    placement?: any;
+    generationParams?: any;
+    [key: string]: any;
+  };
 }
 
 export interface MediaUploaderSlotState {
@@ -120,12 +128,24 @@ export interface MediaUploaderSlotState {
   uri?: string | null;
   custom?: boolean;
   metadata?: {
+    // 文件信息
     fileName?: string;
     width?: number;
     height?: number;
     mimeType?: string;
     source?: 'device' | 'default' | 'generated';
     timestamp?: number;
+    // 图层信息
+    layerType?: 'background' | 'subject' | 'decoration';
+    prompt?: string;
+    order?: number;
+    placement?: any;
+    generationParams?: any;
+    hasTransparentBg?: boolean;
+    originalUri?: string;
+    generatedAt?: number;
+    uploadedAt?: number;
+    [key: string]: any;
   };
 }
 

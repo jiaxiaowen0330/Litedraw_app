@@ -38,6 +38,7 @@ import {
   createFallbackLayoutResult,
 } from '../utils/layoutGeneration';
 import { LIVE_SERVER_BASE_URL } from '../config/api';
+import { logApiRequest, logApiResponse, logApiError } from '../utils/apiLogger';
 
 interface LayoutGenerationResult {
   textResponse: string;
@@ -51,12 +52,17 @@ const requestLayoutFromPrimaryEndpoint = async (
   chatHistory: string,
   selectedOptions: Record<string, string[]>,
 ): Promise<LayoutGenerationResult | null> => {
-  const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-layout`, {
+  const generateLayoutUrl = `${LIVE_SERVER_BASE_URL}/generate-layout`;
+  const generateLayoutParams = {
     prompt: promptTemplate,
     chat_history: chatHistory,
     selected_options: selectedOptions,
-  });
-
+  };
+  logApiRequest('generate-layout', generateLayoutUrl, generateLayoutParams);
+  
+  const response = await axios.post(generateLayoutUrl, generateLayoutParams);
+  
+  logApiResponse('generate-layout', response.status, response.data);
   const normalized = normalizeLayoutResponse(response.data);
   if (!normalized) {
     return null;
@@ -96,6 +102,7 @@ const fetchLayoutConfiguration = async (
   } catch (error: any) {
     // 调用失败，使用本地兜底
     if (axios.isAxiosError(error)) {
+      logApiError('generate-layout', error);
       const fallbackMessage = `调用 /generate-layout 失败${
         error.response?.status ? `（HTTP ${error.response.status}）` : ''
       }，已使用本地兜底配置。`;
@@ -313,8 +320,10 @@ Based on all this information, generate the final, detailed text-to-image prompt
       const prompt = isFirstUserMessage 
         ? FORM_GENERATION_PROMPT.replace('{USER_PROMPT}', inputText)
         : inputText; // For subsequent messages, just send the text
-
+      
+      logApiRequest('generate-json', serverUrl, { prompt });
       const response = await axios.post(serverUrl, { prompt });
+      logApiResponse('generate-json', response.status, response.data);
 
       if (response.data) {
         let botResponseText = 'Sorry, I had trouble understanding that.';
@@ -362,6 +371,12 @@ Based on all this information, generate the final, detailed text-to-image prompt
       }
     } catch (error) {
       console.error("Error fetching from server:", error);
+      
+      // 记录API错误
+      if (axios.isAxiosError(error)) {
+        logApiError('generate-json', error);
+      }
+      
       const errorBotMessage: IMessage = {
         _id: Math.random(),
         text: '抱歉，连接服务器失败，请检查后台服务和网络连接。',
@@ -420,14 +435,25 @@ Based on all this information, generate the final, detailed text-to-image prompt
         fetchLayoutConfiguration(prompt, chatHistory, selectedOptions),
         
         // 接口2: 分析图层计划
-        axios.post(`${LIVE_SERVER_BASE_URL}/analyze-layer-plan`, {
-          chat_history: chatHistory,
-          selected_options: selectedOptions,
-          ui_state: {},  // 初始UI状态为空
-        }).catch(error => {
-          console.warn('⚠️ 图层分析失败，将使用空计划:', error.message);
-          return { data: null };  // 返回空数据，不阻塞流程
-        })
+        (async () => {
+          const analyzeLayerUrl = `${LIVE_SERVER_BASE_URL}/analyze-layer-plan`;
+          const analyzeLayerParams = {
+            chat_history: chatHistory,
+            selected_options: selectedOptions,
+            ui_state: {},  // 初始UI状态为空
+          };
+          logApiRequest('analyze-layer-plan', analyzeLayerUrl, analyzeLayerParams);
+          
+          try {
+            const response = await axios.post(analyzeLayerUrl, analyzeLayerParams);
+            logApiResponse('analyze-layer-plan', response.status, response.data);
+            return response;
+          } catch (error: any) {
+            logApiError('analyze-layer-plan', error);
+            console.warn('⚠️ 图层分析失败，将使用空计划:', error.message);
+            return { data: null };  // 返回空数据，不阻塞流程
+          }
+        })()
       ]);
 
       console.log('✅ 并行请求完成');

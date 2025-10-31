@@ -22,6 +22,7 @@ import {
 import { PreviewImageLayer } from '../types/preview';
 import { LIVE_SERVER_BASE_URL } from '../config/api';
 import { images } from '../assets/images';
+import { logApiRequest, logApiResponse, logApiError } from '../utils/apiLogger';
 
 interface GenerationPipelineParams {
   promptForLLM: string;
@@ -179,10 +180,14 @@ const LoadingScreen = ({ navigation, route }: any) => {
     const runPipeline = async () => {
       try {
         setStatusText('正在整合创意意图，生成专业提示词…');
-        const textResponse = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-text`, {
-          prompt: pipeline.promptForLLM,
-        });
-
+        
+        const generateTextUrl = `${LIVE_SERVER_BASE_URL}/generate-text`;
+        const generateTextParams = { prompt: pipeline.promptForLLM };
+        logApiRequest('generate-text', generateTextUrl, generateTextParams);
+        
+        const textResponse = await axios.post(generateTextUrl, generateTextParams);
+        
+        logApiResponse('generate-text', textResponse.status, textResponse.data);
         const stablePrompt: string | undefined = textResponse.data?.text_response;
         if (!stablePrompt) {
           throw new Error('模型未返回有效的提示词。');
@@ -194,10 +199,14 @@ const LoadingScreen = ({ navigation, route }: any) => {
         }
 
         setStatusText('正在调用文生图接口，生成预览图像…');
-        const imageResponse = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-image`, {
-          prompt: prompts.positive,
-        });
-
+        
+        const generateImageUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
+        const generateImageParams = { prompt: prompts.positive };
+        logApiRequest('generate-image', generateImageUrl, generateImageParams);
+        
+        const imageResponse = await axios.post(generateImageUrl, generateImageParams);
+        
+        logApiResponse('generate-image', imageResponse.status, imageResponse.data);
         const imageBase64: string | undefined = imageResponse.data?.image_base64;
         if (!imageBase64) {
           const apiError: string | undefined = imageResponse.data?.error;
@@ -221,6 +230,12 @@ const LoadingScreen = ({ navigation, route }: any) => {
         });
       } catch (error: unknown) {
         console.error('Generation pipeline failed:', error);
+        
+        // 记录API错误
+        if (axios.isAxiosError(error)) {
+          logApiError('generate-text/generate-image', error);
+        }
+        
         let message = '生成过程中出现未知错误，请稍后重试。';
         if (axios.isAxiosError(error)) {
           message =
@@ -322,17 +337,22 @@ const LoadingScreen = ({ navigation, route }: any) => {
             console.log(`  图层尺寸: ${imageSize}`);
             
             // 调用基础生图接口
+            const layerGenerateUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
+            const layerGenerateParams = {
+              prompt: task.prompt,
+              image_size: imageSize,  // 使用计算出的尺寸
+            };
+            logApiRequest('generate-image (layer)', layerGenerateUrl, layerGenerateParams);
+            
             const imageResponse = await axios.post(
-              `${LIVE_SERVER_BASE_URL}/generate-image`,
-              {
-                prompt: task.prompt,
-                image_size: imageSize,  // 使用计算出的尺寸
-              },
+              layerGenerateUrl,
+              layerGenerateParams,
               {
                 timeout: 90000, // 90 秒超时
               }
             );
-
+            
+            logApiResponse('generate-image (layer)', imageResponse.status, imageResponse.data);
             let imageBase64: string | undefined = imageResponse.data?.image_base64;
             if (!imageBase64) {
               throw new Error(`图层 ${task.layer_name} 生成失败：未返回图像数据`);
@@ -346,16 +366,19 @@ const LoadingScreen = ({ navigation, route }: any) => {
               setStatusText(`正在处理 ${task.layer_name} 的透明背景... (${i + 1}/${totalLayers})`);
               
               try {
+                const removeBgUrl = `${LIVE_SERVER_BASE_URL}/remove-background`;
+                const removeBgParams = { image_base64: imageBase64 };
+                logApiRequest('remove-background (layer)', removeBgUrl, removeBgParams);
+                
                 const removeBgResponse = await axios.post(
-                  `${LIVE_SERVER_BASE_URL}/remove-background`,
-                  {
-                    image_base64: imageBase64,  // 传递不带前缀的 base64
-                  },
+                  removeBgUrl,
+                  removeBgParams,
                   {
                     timeout: 60000, // 60 秒超时（抠图可能需要时间）
                   }
                 );
-
+                
+                logApiResponse('remove-background (layer)', removeBgResponse.status, removeBgResponse.data);
                 const transparentImageBase64 = removeBgResponse.data?.image_base64;
                 if (transparentImageBase64) {
                   imageBase64 = transparentImageBase64;
@@ -505,6 +528,11 @@ const LoadingScreen = ({ navigation, route }: any) => {
 
       } catch (error: any) {
         console.error('分层生成流程失败:', error);
+        
+        // 记录API错误
+        if (axios.isAxiosError(error)) {
+          logApiError('layered-generation', error);
+        }
 
         let message = '分层生成过程中出现错误，请稍后重试。';
         if (axios.isAxiosError(error)) {
@@ -550,7 +578,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
         // ====================================
         // Step 1: 生成背景图（如果背景层未准备好）
         // ====================================
-        setStatusText('正在生成背景图...');
+        setStatusText('正在检查背景素材...');
         setProgress(0.2);
         
         const backgroundTask = layerPlan?.layer_plan.find(
@@ -568,7 +596,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
             // 🎭 Demo模式：使用示例图片
             console.log('🎭 Demo模式：使用示例背景');
             const { Image: RNImage } = await import('react-native');
-            backgroundImageUri = RNImage.resolveAssetSource(images.examples.generatedImage).uri;
+            backgroundImageUri = RNImage.resolveAssetSource(images.examples.layerBackground).uri;
             
             // 模拟生成延迟
             await new Promise(resolve => setTimeout(resolve, 800));
@@ -576,15 +604,21 @@ const LoadingScreen = ({ navigation, route }: any) => {
           } else {
             // 真实模式：调用API生成
             console.log('🖼️ 背景层未准备，开始生成...');
+            setStatusText('正在生成背景图...');  // 🔥 只有真正生成时才改文本
             
             const imageSize = '768x1024';
-            const response = await axios.post(`${LIVE_SERVER_BASE_URL}/generate-image`, {
+            const bgGenerateUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
+            const bgGenerateParams = {
               prompt: backgroundTask.prompt,
               image_size: imageSize,
-            }, {
+            };
+            logApiRequest('generate-image (background)', bgGenerateUrl, bgGenerateParams);
+            
+            const response = await axios.post(bgGenerateUrl, bgGenerateParams, {
               timeout: 120000,
             });
             
+            logApiResponse('generate-image (background)', response.status, response.data);
             const imageBase64 = response.data.image_base64;
             backgroundImageUri = imageBase64.startsWith('data:')
               ? imageBase64
@@ -594,6 +628,14 @@ const LoadingScreen = ({ navigation, route }: any) => {
           }
         } else if (backgroundImageUri) {
           console.log('✅ 背景层已准备好');
+          setStatusText('背景素材已准备，跳过生成');  // 🔥 明确告知用户
+        }
+        
+        // 🔥 Demo模式：如果仍然没有背景，使用默认背景
+        if (!backgroundImageUri && isDemo) {
+          console.log('⚠️ Demo模式：使用默认背景图');
+          const { Image: RNImage } = await import('react-native');
+          backgroundImageUri = RNImage.resolveAssetSource(images.examples.generatedImage).uri;
         }
         
         setProgress(0.5);
@@ -601,7 +643,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
         // ====================================
         // Step 2: 收集所有启用的素材
         // ====================================
-        setStatusText('正在收集素材...');
+        setStatusText('正在收集已准备的素材...');
         
         const enabledMaterials = materialsData.filter(
           (m: any) => m.enabled && m.uri && m.layerType !== 'background'
@@ -609,10 +651,70 @@ const LoadingScreen = ({ navigation, route }: any) => {
         
         console.log(`\n📦 收集启用的素材: ${enabledMaterials.length} 个`);
         enabledMaterials.forEach((m: any, i: number) => {
-          console.log(`   - [${i + 1}] ${m.layerName} (${m.source})`);
+          const sourceText = m.source === 'uploaded' ? '用户上传' : 'AI生成';
+          const bgText = m.hasTransparentBg ? '已抠图' : '带背景';
+          console.log(`   - [${i + 1}] ${m.layerName} (${sourceText}, ${bgText})`);
         });
         
         setProgress(0.7);
+        
+        // ====================================
+        // Step 2.5: 可选 - 对未抠图的素材进行抠图 🔥
+        // ====================================
+        const needsRemoveBg = enabledMaterials.filter(
+          (m: any) => !m.hasTransparentBg && m.layerType !== 'background'
+        );
+        
+        if (needsRemoveBg.length > 0 && !isDemo) {
+          console.log(`\n✂️ 检测到 ${needsRemoveBg.length} 个素材需要抠图`);
+          
+          // 🔥 可配置：是否自动抠图
+          const autoRemoveBackground = false;  // 设为 true 则自动抠图
+          
+          if (autoRemoveBackground) {
+            for (let i = 0; i < needsRemoveBg.length; i++) {
+              const material = needsRemoveBg[i];
+              setStatusText(`正在处理 ${material.layerName} 的透明背景...`);
+              setProgress(0.7 + (i / needsRemoveBg.length) * 0.15);
+              
+              try {
+                console.log(`   ✂️ 抠图: ${material.layerName}`);
+                
+                const base64Data = material.uri.includes(',')
+                  ? material.uri.split(',')[1]
+                  : material.uri;
+                
+                const removeBgUrl = `${LIVE_SERVER_BASE_URL}/remove-background`;
+                const removeBgParams = { image_base64: base64Data };
+                logApiRequest('remove-background (composition)', removeBgUrl, removeBgParams);
+                
+                const response = await axios.post(removeBgUrl, removeBgParams, {
+                  timeout: 60000,
+                });
+                
+                logApiResponse('remove-background (composition)', response.status, response.data);
+                const transparentBase64 = response.data?.image_base64;
+                if (transparentBase64) {
+                  material.uri = transparentBase64.startsWith('data:')
+                    ? transparentBase64
+                    : `data:image/png;base64,${transparentBase64}`;
+                  material.hasTransparentBg = true;
+                  
+                  console.log(`   ✅ ${material.layerName} 抠图完成`);
+                } else {
+                  console.warn(`   ⚠️ ${material.layerName} 抠图失败，使用原图`);
+                }
+              } catch (error: any) {
+                console.error(`   ❌ ${material.layerName} 抠图失败:`, error.message);
+                // 继续使用原图
+              }
+            }
+          } else {
+            console.log('⏭️  跳过自动抠图（autoRemoveBackground = false）');
+          }
+        }
+        
+        setProgress(0.85);
         
         // ====================================
         // Step 3: 使用默认布局创建图层 ⭐
@@ -696,7 +798,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
         
         console.log(`\n✅ 组装完成，共 ${allLayers.length} 个图层`);
         
-        setProgress(0.9);
+        setProgress(0.95);
         
         // ====================================
         // Step 4: 更新 PreviewStore
@@ -750,6 +852,11 @@ const LoadingScreen = ({ navigation, route }: any) => {
         
       } catch (error: any) {
         console.error('❌ 组装失败:', error);
+        
+        // 记录API错误
+        if (axios.isAxiosError(error)) {
+          logApiError('composition-mode', error);
+        }
         
         let message = '组装画布时出错，请返回重试。';
         if (axios.isAxiosError(error)) {
