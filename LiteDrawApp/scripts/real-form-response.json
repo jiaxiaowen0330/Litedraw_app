@@ -1,0 +1,54 @@
+{
+  "json_object": {
+    "atmosphere": {
+      "keywords": [
+        "自然",
+        "自由",
+        "冒险",
+        "舒适"
+      ],
+      "mood": "宁静"
+    },
+    "dimensions": "800x600像素",
+    "elements": [
+      {
+        "details": "浅灰色帐篷，顶部有防雨罩，旁边放置折叠椅和背包",
+        "object": "双人帐篷",
+        "position": "画面中心"
+      },
+      {
+        "details": "燃烧的木柴，上方悬挂咖啡壶，周围散落木柴和石块",
+        "object": "篝火",
+        "position": "帐篷右侧前方"
+      },
+      {
+        "details": "银河清晰可见，散落星星与月亮",
+        "object": "星空",
+        "position": "背景天空"
+      },
+      {
+        "details": "远处雪山连绵，近处有湖泊倒影，周围环绕松树林",
+        "object": "自然景观",
+        "position": "背景"
+      },
+      {
+        "details": "折叠桌、便携炉具、野餐篮、水壶、头灯",
+        "object": "户外装备",
+        "position": "帐篷左侧"
+      }
+    ],
+    "image_description": "户外露营场景",
+    "scene": {
+      "activity": "两人围坐篝火聊天",
+      "time_of_day": "夜晚",
+      "weather": "晴朗"
+    },
+    "style": {
+      "background": "自然风景",
+      "color_scheme": "高饱和度",
+      "theme": "现代简约"
+    }
+  },
+  "prompt": "我是一个小红书户外运动博主，我想要生成一张户外露营的配图",
+  "text_response": "{\n  \"image_description\": \"户外露营场景\",\n  \"dimensions\": \"800x600像素\",\n  \"style\": {\n    \"background\": \"自然风景\",\n    \"theme\": \"现代简约\",\n    \"color_scheme\": \"高饱和度\"\n  },\n  \"elements\": [\n    {\n      \"object\": \"双人帐篷\",\n      \"position\": \"画面中心\",\n      \"details\": \"浅灰色帐篷，顶部有防雨罩，旁边放置折叠椅和背包\"\n    },\n    {\n      \"object\": \"篝火\",\n      \"position\": \"帐篷右侧前方\",\n      \"details\": \"燃烧的木柴，上方悬挂咖啡壶，周围散落木柴和石块\"\n    },\n    {\n      \"object\": \"星空\",\n      \"position\": \"背景天空\",\n      \"details\": \"银河清晰可见，散落星星与月亮\"\n    },\n    {\n      \"object\": \"自然景观\",\n      \"position\": \"背景\",\n      \"details\": \"远处雪山连绵，近处有湖泊倒影，周围环绕松树林\"\n    },\n    {\n      \"object\": \"户外装备\",\n      \"position\": \"帐篷左侧\",\n      \"details\": \"折叠桌、便携炉具、野餐篮、水壶、头灯\"\n    }\n  ],\n  \"scene\": {\n    \"time_of_day\": \"夜晚\",\n    \"weather\": \"晴朗\",\n    \"activity\": \"两人围坐篝火聊天\"\n  },\n  \"atmosphere\": {\n    \"mood\": \"宁静\",\n    \"keywords\": [\"自然\",\"自由\",\"冒险\",\"舒适\"]\n  }\n}"
+}

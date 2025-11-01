@@ -24,6 +24,13 @@ import { LIVE_SERVER_BASE_URL } from '../config/api';
 import { logApiRequest, logApiResponse, logApiError } from '../utils/apiLogger';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import TabletSplitView from '../components/tablet/TabletSplitView';
+import { useAppConfig } from '../context/AppConfigContext';
+import { useSessionStore } from '../store/useSessionStore';
+import PlaybackService from '../services/PlaybackService';
+import SessionRecorder from '../utils/sessionRecorder';
+import OfflineModeToggle from '../components/OfflineModeToggle';
+import SessionSuggestions from '../components/SessionSuggestions';
+import SessionDrawer from '../components/SessionDrawer';
 
 interface LayoutGenerationResult {
   textResponse: string;
@@ -111,6 +118,13 @@ const buildLocalFallbackResult = (infoMessage?: string): LayoutGenerationResult 
 const ChatScreen = ({ navigation }: any) => {
   // 检测平板横屏模式
   const { useTabletLayout, isTablet } = useResponsiveLayout();
+  
+  // 离线模式和回放
+  const { offlineMode, setOfflineMode } = useAppConfig();
+  const { initialize: initializeSessionStore } = useSessionStore();
+  
+  // 侧边栏状态
+  const [drawerVisible, setDrawerVisible] = useState(false);
 
   const createWelcomeMessage = useCallback(() => ({
     _id: `bot-welcome-${Date.now()}`,
@@ -120,6 +134,11 @@ const ChatScreen = ({ navigation }: any) => {
   }), []);
 
   const [inputText, setInputText] = useState('');
+  
+  // 初始化 SessionStore
+  useEffect(() => {
+    initializeSessionStore();
+  }, []);
   
   // Prompts for the LLM
   const FORM_GENERATION_PROMPT = `You are an AI assistant for a text-to-image application. Your task is to understand a user's initial, often vague, request and help them clarify it by generating a multiple-choice form.
@@ -220,10 +239,17 @@ Based on all this information, generate the final, detailed text-to-image prompt
       const newSelections = currentSelections.includes(option)
         ? currentSelections.filter(item => item !== option)
         : [...currentSelections, option];
-      return {
+      const updated = {
         ...prev,
         [category]: newSelections
       };
+      
+      // 在线模式下记录用户选择
+      if (!offlineMode && SessionRecorder.isRecording()) {
+        SessionRecorder.updateFormSelections(updated);
+      }
+      
+      return updated;
     });
   };
 
@@ -241,6 +267,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
 
     const updatedMessages = [...messages, newUserMessage];
     setMessages(updatedMessages);
+    const userPrompt = inputText.trim();
     setInputText('');
 
     const isFirstUserMessage = updatedMessages.filter(m => m.user._id === 1).length === 1;
@@ -256,39 +283,76 @@ Based on all this information, generate the final, detailed text-to-image prompt
     setMessages(prev => [...prev, typingMessage]);
 
     try {
-      const serverUrl = `${LIVE_SERVER_BASE_URL}/generate-json`;
+      let responseData;
       
-      const prompt = isFirstUserMessage 
-        ? FORM_GENERATION_PROMPT.replace('{USER_PROMPT}', inputText)
-        : inputText; // For subsequent messages, just send the text
-      
-      logApiRequest('generate-json', serverUrl, { prompt });
-      const response = await axios.post(serverUrl, { prompt });
-      logApiResponse('generate-json', response.status, response.data);
+      // 离线模式：从 PlaybackService 获取数据
+      if (offlineMode && PlaybackService.hasActiveSession()) {
+        console.log('🎬 [OFFLINE] Using playback data for form generation');
+        await PlaybackService.simulateLoading(800, 1200);
+        
+        const formResponse = PlaybackService.getFormGenerationResponse();
+        if (formResponse) {
+          responseData = formResponse;
+        } else {
+          throw new Error('No form data available in playback session');
+        }
+      } 
+      // 在线模式：调用API
+      else {
+        const serverUrl = `${LIVE_SERVER_BASE_URL}/generate-json`;
+        const prompt = isFirstUserMessage 
+          ? FORM_GENERATION_PROMPT.replace('{USER_PROMPT}', userPrompt)
+          : userPrompt;
+        
+        logApiRequest('generate-json', serverUrl, { prompt });
+        const response = await axios.post(serverUrl, { prompt });
+        logApiResponse('generate-json', response.status, response.data);
+        
+        responseData = response.data;
+        
+        // 开始记录会话（首次用户消息时）
+        if (isFirstUserMessage) {
+          SessionRecorder.startSession(userPrompt);
+          SessionRecorder.recordFormGeneration(
+            { prompt: userPrompt },
+            responseData,
+            {}
+          );
+        }
+      }
 
-      if (response.data) {
+      if (responseData) {
         let botResponseText = 'Sorry, I had trouble understanding that.';
         let form;
 
         // If we expect a form, try to parse it
         if (isFirstUserMessage) {
           try {
-            // Assuming the entire response.data is the JSON string
-            const parsedData = response.data.json_object
-              ? response.data.json_object
-              : typeof response.data.text_response === 'string'
-              ? JSON.parse(response.data.text_response)
-              : response.data;
+            const parsedData = responseData.json_object
+              ? responseData.json_object
+              : typeof responseData.text_response === 'string'
+              ? JSON.parse(responseData.text_response)
+              : responseData;
             botResponseText = parsedData.text_response;
             form = parsedData.form;
-            setSelectedOptions({});
+            
+            // 在离线模式下，预填充用户选择
+            if (offlineMode && PlaybackService.hasActiveSession()) {
+              const savedSelections = PlaybackService.getFormUserSelections();
+              if (savedSelections) {
+                setSelectedOptions(savedSelections);
+              } else {
+                setSelectedOptions({});
+              }
+            } else {
+              setSelectedOptions({});
+            }
           } catch (e) {
             console.error("Failed to parse form JSON:", e);
             botResponseText = "抱歉，我生成表单时遇到了问题。我们可以先聊聊您想画什么。";
           }
         } else {
-          // Regular text response
-          botResponseText = response.data.text_response;
+          botResponseText = responseData.text_response;
         }
 
         const newBotMessage: IMessage = {
@@ -313,7 +377,6 @@ Based on all this information, generate the final, detailed text-to-image prompt
     } catch (error) {
       console.error("Error fetching from server:", error);
       
-      // 记录API错误
       if (axios.isAxiosError(error)) {
         logApiError('generate-json', error);
       }
@@ -344,6 +407,37 @@ Based on all this information, generate the final, detailed text-to-image prompt
       .join('\n');
     const selectedOptionsString = JSON.stringify(selectedOptions, null, 2);
 
+    // 🔥 离线模式：直接导航到 OfflineEditScreen
+    if (offlineMode && PlaybackService.hasActiveSession()) {
+      console.log('🎬 [OFFLINE] Navigating to OfflineEditScreen');
+      
+      try {
+        const editResponse = PlaybackService.getEditGenerationResponse();
+        if (!editResponse) {
+          Alert.alert('错误', '无法加载离线数据，请重新选择会话');
+          setIsGeneratingEdit(false);
+          return;
+        }
+        
+        // 直接导航到离线编辑页面
+        navigation.navigate('OfflineEditScreen', {
+          layoutConfig: editResponse.layoutResponse.layoutConfig || 
+                        editResponse.layoutResponse.layout_config,
+          generatedPrompt: messages.find(m => m.user._id === 1)?.text || '',
+          chatHistory,
+          selectedOptions,
+        });
+        
+      } catch (error) {
+        console.error('❌ Failed to navigate to OfflineEditScreen:', error);
+        Alert.alert('错误', '离线模式加载失败');
+      }
+      
+      setIsGeneratingEdit(false);
+      return;
+    }
+
+    // 在线模式：现有流程
     const prompt = PROMPT_SUMMARIZATION_PROMPT
       .replace('{CHAT_HISTORY}', chatHistory)
       .replace('{SELECTED_OPTIONS}', selectedOptionsString);
@@ -352,34 +446,59 @@ Based on all this information, generate the final, detailed text-to-image prompt
     navigation.navigate('LoadingScreen', { autoNavigate: false });
 
     try {
-      // 并行调用两个接口
-      console.log('🚀 并行请求：生成编辑界面 + 分析图层计划');
+      let layoutResult;
+      let layerPlanResult: any;
       
-      const [layoutResult, layerPlanResult] = await Promise.all([
-        // 接口1: 生成编辑界面
-        fetchLayoutConfiguration(prompt, chatHistory, selectedOptions),
+      // 在线模式：调用API
+      {
+        console.log('🚀 并行请求：生成编辑界面 + 分析图层计划');
         
-        // 接口2: 分析图层计划
-        (async () => {
-          const analyzeLayerUrl = `${LIVE_SERVER_BASE_URL}/analyze-layer-plan`;
-          const analyzeLayerParams = {
-            chat_history: chatHistory,
-            selected_options: selectedOptions,
-            ui_state: {},  // 初始UI状态为空
-          };
-          logApiRequest('analyze-layer-plan', analyzeLayerUrl, analyzeLayerParams);
+        const [layoutRes, layerPlanRes] = await Promise.all([
+          fetchLayoutConfiguration(prompt, chatHistory, selectedOptions),
           
-          try {
-            const response = await axios.post(analyzeLayerUrl, analyzeLayerParams);
-            logApiResponse('analyze-layer-plan', response.status, response.data);
-            return response;
-          } catch (error: any) {
-            logApiError('analyze-layer-plan', error);
-            console.warn('⚠️ 图层分析失败，将使用空计划:', error.message);
-            return { data: null };  // 返回空数据，不阻塞流程
-          }
-        })()
-      ]);
+          (async () => {
+            const analyzeLayerUrl = `${LIVE_SERVER_BASE_URL}/analyze-layer-plan`;
+            const analyzeLayerParams = {
+              chat_history: chatHistory,
+              selected_options: selectedOptions,
+              ui_state: {},
+            };
+            logApiRequest('analyze-layer-plan', analyzeLayerUrl, analyzeLayerParams);
+            
+            try {
+              const response = await axios.post(analyzeLayerUrl, analyzeLayerParams);
+              logApiResponse('analyze-layer-plan', response.status, response.data);
+              return response;
+            } catch (error: any) {
+              logApiError('analyze-layer-plan', error);
+              console.warn('⚠️ 图层分析失败，将使用空计划:', error.message);
+              return { data: null };
+            }
+          })()
+        ]);
+        
+        layoutResult = layoutRes;
+        layerPlanResult = layerPlanRes;
+        
+        // 记录编辑生成步骤
+        if (SessionRecorder.isRecording()) {
+          SessionRecorder.recordEditGeneration(
+            { prompt, chat_history: chatHistory, selected_options: selectedOptions },
+            {
+              text_response: layoutResult.textResponse,
+              layout_config: layoutResult.layoutConfig,
+            },
+            {
+              chat_history: chatHistory,
+              selected_options: selectedOptions,
+              ui_state: {},
+            },
+            layerPlanResult.data,
+            {}
+          );
+          SessionRecorder.updateChatHistory(chatHistory);
+        }
+      }
 
       console.log('✅ 并行请求完成');
       console.log(`  - 布局配置: ${layoutResult.layoutConfig ? '成功' : '失败'}`);
@@ -391,6 +510,7 @@ Based on all this information, generate the final, detailed text-to-image prompt
         chatHistory,
         selectedOptions,
         layerPlan: layerPlanResult.data,
+        playbackMode: offlineMode && PlaybackService.hasActiveSession(),
       });
     } catch (error) {
       console.error('Error generating:', error);
@@ -403,10 +523,42 @@ Based on all this information, generate the final, detailed text-to-image prompt
         chatHistory,
         selectedOptions,
         layerPlan: undefined,
+        playbackMode: false,
       });
     } finally {
       setIsGeneratingEdit(false);
     }
+  };
+
+  // 处理选择历史记录
+  const handleSelectSession = async (sessionId: string) => {
+    const { loadSession } = useSessionStore.getState();
+    const session = await loadSession(sessionId);
+    
+    if (!session) {
+      console.error('Failed to load session:', sessionId);
+      return;
+    }
+    
+    // 加载会话到 PlaybackService
+    PlaybackService.loadSession(session);
+    
+    // 启用离线模式
+    setOfflineMode(true);
+    
+    // 填充输入框
+    setInputText(session.initialPrompt);
+    
+    // 重置消息
+    setMessages([createWelcomeMessage()]);
+    setSelectedOptions({});
+    
+    console.log(`🎬 Loaded session for playback: ${session.title}`);
+  };
+
+  // 处理点击建议泡泡
+  const handleSelectSuggestion = async (prompt: string, sessionId: string) => {
+    await handleSelectSession(sessionId);
   };
 
   // 渲染聊天历史（左侧/上方）
@@ -484,6 +636,12 @@ Based on all this information, generate the final, detailed text-to-image prompt
             }
           })}
       </ScrollView>
+
+      {/* 建议泡泡 */}
+      <SessionSuggestions
+        visible={offlineMode && messages.length === 1}
+        onSelectSuggestion={handleSelectSuggestion}
+      />
 
       <View style={styles.bottomInputContainer}>
           <View style={styles.inputWrapper}>
@@ -574,15 +732,17 @@ Based on all this information, generate the final, detailed text-to-image prompt
           styles.navigationBar,
           useTabletLayout && styles.navigationBarTablet,
         ]}>
-          <Image source={images.icons.menu} style={[
-            styles.menuIcon,
-            isTablet && styles.iconTablet,
-          ]} />
+          <TouchableOpacity onPress={() => setDrawerVisible(true)}>
+            <Image source={images.icons.menu} style={[
+              styles.menuIcon,
+              isTablet && styles.iconTablet,
+            ]} />
+          </TouchableOpacity>
           <Text style={[
             styles.navTitle,
             isTablet && styles.navTitleTablet,
           ]}>新对话</Text>
-          <View style={styles.placeholderIcon} />
+          <OfflineModeToggle />
         </View>
 
         {/* 平板横屏：左右分栏布局 */}
@@ -616,6 +776,13 @@ Based on all this information, generate the final, detailed text-to-image prompt
             生成编辑界面
           </Text>
         </GradientButton>
+
+        {/* 历史记录侧边栏 */}
+        <SessionDrawer
+          visible={drawerVisible}
+          onClose={() => setDrawerVisible(false)}
+          onSelectSession={handleSelectSession}
+        />
 
       </SafeAreaView>
     </GradientBackground>

@@ -1,7 +1,11 @@
-import React, { createContext, useContext, ReactNode } from 'react';
+import React, { createContext, useContext, useState, ReactNode } from 'react';
+import { SessionRecord } from '../types/session';
 
 interface AppConfig {
-  // Reserved for future app-wide configuration
+  offlineMode: boolean;
+  setOfflineMode: (value: boolean) => void;
+  currentPlaybackSession: SessionRecord | null;
+  setPlaybackSession: (session: SessionRecord | null) => void;
 }
 
 const AppConfigContext = createContext<AppConfig | undefined>(undefined);
@@ -13,8 +17,18 @@ interface AppConfigProviderProps {
 export const AppConfigProvider: React.FC<AppConfigProviderProps> = ({
   children,
 }) => {
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [currentPlaybackSession, setPlaybackSession] = useState<SessionRecord | null>(null);
+
   return (
-    <AppConfigContext.Provider value={{}}>
+    <AppConfigContext.Provider 
+      value={{ 
+        offlineMode, 
+        setOfflineMode,
+        currentPlaybackSession,
+        setPlaybackSession,
+      }}
+    >
       {children}
     </AppConfigContext.Provider>
   );

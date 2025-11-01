@@ -24,6 +24,8 @@ import { LIVE_SERVER_BASE_URL } from '../config/api';
 import { images } from '../assets/images';
 import { logApiRequest, logApiResponse, logApiError } from '../utils/apiLogger';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import PlaybackService from '../services/PlaybackService';
+import SessionRecorder from '../utils/sessionRecorder';
 
 interface GenerationPipelineParams {
   promptForLLM: string;
@@ -72,6 +74,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
   const originalPayload = params.originalPayload;
   const compositionMode = params.compositionMode || false;
   const materialsData = params.materialsData || [];
+  const playbackMode = params.playbackMode || false;
 
   const [statusText, setStatusText] = useState<string>(
     params.statusText ?? '正在为您的创意生成专属界面',
@@ -569,6 +572,33 @@ const LoadingScreen = ({ navigation, route }: any) => {
 
     const runCompositionGeneration = async () => {
       try {
+        // 回放模式：使用 PlaybackService 的数据
+        if (playbackMode && PlaybackService.hasActiveSession()) {
+          console.log('\n🎬 [OFFLINE] Using playback data for material generation');
+          await PlaybackService.simulateLoading(1500, 2000);
+          
+          const materialData = PlaybackService.getMaterialGenerationData();
+          const previewData = PlaybackService.getPreviewData();
+          
+          if (!materialData || !previewData) {
+            throw new Error('No material/preview data available in playback session');
+          }
+          
+          setStatusText('正在加载预览...');
+          setProgress(1.0);
+          
+          // 导航到 PreviewScreen
+          navigation.replace('PreviewScreen', {
+            layers: previewData.layers,
+            background: previewData.background,
+            generationContext: previewData.generationContext,
+            playbackMode: true,
+          });
+          
+          return;
+        }
+        
+        // 在线模式：正常流程
         console.log('\n🎨 开始组装模式生成');
         console.log(`素材数量: ${materialsData.length}`);
         
@@ -824,6 +854,21 @@ const LoadingScreen = ({ navigation, route }: any) => {
         console.log(`   背景: ${backgroundImageUri ? '已设置' : '无'}`);
         console.log(`   图层: ${allLayers.length} 个`);
         
+        // 记录素材生成步骤（在线模式）
+        if (!playbackMode && SessionRecorder.isRecording()) {
+          const fallbackPlan: LayerGenerationPlan = {
+            estimated_layers: 0,
+            estimated_time_seconds: 0,
+            layer_plan: [],
+          };
+          SessionRecorder.recordMaterialGeneration(
+            true,
+            layerPlan || fallbackPlan,
+            materialsData,
+            originalPayload
+          );
+        }
+        
         // ====================================
         // Step 5: 导航到 PreviewScreen
         // ====================================
@@ -834,6 +879,7 @@ const LoadingScreen = ({ navigation, route }: any) => {
             generationMethod: 'composed',
             layoutStrategy: 'default',
             skipSnapshot: true,
+            playbackMode: false,
           });
         }, 500);
         

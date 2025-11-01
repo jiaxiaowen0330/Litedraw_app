@@ -1,0 +1,142 @@
+{
+  "layout_config": {
+    "meta": {
+      "promptSeed": "camping-scene-natural",
+      "sourcePrompt": "A serene outdoor camping scene featuring a cozy tent nestled among lush trees, with a campfire glowing softly, surrounded by rugged natural landscapes. Emphasize warm golden-hour lighting, vibrant greenery, and minimalistic outdoor gear arranged harmoniously. Style should blend realism with a touch of artistic softness to evoke tranquility and adventure.",
+      "summary": "户外露营场景配置，清新自然风格，强调光影与自然元素"
+    },
+    "sections": [
+      {
+        "components": [
+          {
+            "allowMultiple": true,
+            "description": "上传帐篷、树木或自然景观的参考图片",
+            "id": "scene-references",
+            "slots": [
+              {
+                "defaultEnabled": true,
+                "id": "tent-reference",
+                "label": "帐篷造型"
+              },
+              {
+                "defaultEnabled": false,
+                "id": "landscape-reference",
+                "label": "自然环境"
+              }
+            ],
+            "title": "场景参考",
+            "type": "media-uploader"
+          }
+        ],
+        "id": "reference-assets",
+        "title": "参考素材"
+      },
+      {
+        "components": [
+          {
+            "defaultValue": [
+              "fresh-natural"
+            ],
+            "id": "visual-style",
+            "options": [
+              {
+                "id": "fresh-natural",
+                "label": "清新自然风"
+              },
+              {
+                "id": "adventure-bold",
+                "label": "冒险粗犷风"
+              }
+            ],
+            "title": "视觉风格",
+            "type": "chip-group"
+          },
+          {
+            "defaultOptionId": "golden-hour",
+            "id": "scene-colors",
+            "options": [
+              {
+                "colors": [
+                  "#FFD700",
+                  "#8B4513",
+                  "#228B22"
+                ],
+                "description": "温暖日落与自然棕调",
+                "id": "golden-hour",
+                "label": "金色时光"
+              },
+              {
+                "colors": [
+                  "#1E90FF",
+                  "#2E8B57",
+                  "#F4A460"
+                ],
+                "description": "晨雾与林间光影",
+                "id": "forest-mist",
+                "label": "森林薄雾"
+              }
+            ],
+            "title": "场景配色",
+            "type": "color-palette"
+          }
+        ],
+        "id": "creative-direction",
+        "title": "创意方向"
+      },
+      {
+        "components": [
+          {
+            "id": "lighting-balance",
+            "sliders": [
+              {
+                "defaultValue": 75,
+                "id": "warmth",
+                "label": "暖光强度",
+                "max": 100,
+                "min": 0
+              },
+              {
+                "defaultValue": 40,
+                "id": "shadows",
+                "label": "阴影深度",
+                "max": 100,
+                "min": 0
+              }
+            ],
+            "title": "光线平衡",
+            "type": "slider-group"
+          }
+        ],
+        "id": "lighting-controls",
+        "title": "光影调整"
+      },
+      {
+        "components": [
+          {
+            "defaultOptionId": "3:4",
+            "id": "aspect-ratio",
+            "options": [
+              {
+                "height": 42,
+                "id": "3:4",
+                "label": "3:4",
+                "width": 32
+              },
+              {
+                "height": 45,
+                "id": "4:5",
+                "label": "4:5",
+                "width": 36
+              }
+            ],
+            "title": "画幅比例",
+            "type": "ratio-selector"
+          }
+        ],
+        "id": "composition",
+        "title": "构图设置"
+      }
+    ]
+  },
+  "text_response": "A serene outdoor camping scene featuring a cozy tent nestled among lush trees, with a campfire glowing softly, surrounded by rugged natural landscapes. Emphasize warm golden-hour lighting, vibrant greenery, and minimalistic outdoor gear arranged harmoniously. Style should blend realism with a touch of artistic softness to evoke tranquility and adventure."
+}

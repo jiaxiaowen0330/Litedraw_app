@@ -37,6 +37,9 @@ import {
 import { pickImageFromLibrary } from '../utils/imagePicker';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import TabletSideToolbar from '../components/preview/TabletSideToolbar';
+import SessionRecorder from '../utils/sessionRecorder';
+import PlaybackService from '../services/PlaybackService';
+import { useAppConfig } from '../context/AppConfigContext';
 
 const buildDataUri = (base64?: string | null) =>
   base64 ? `data:image/png;base64,${base64}` : undefined;
@@ -75,6 +78,7 @@ const deriveAspectRatio = (generationContext: any): number => {
 
 const PreviewScreen = ({ navigation, route }: any) => {
   const params = route?.params ?? {};
+  const playbackMode = params.playbackMode || false;
   const routePrompt = useMemo(
     () => normalizePromptPayload(params.stableDiffusionPrompt),
     [params.stableDiffusionPrompt],
@@ -87,6 +91,9 @@ const PreviewScreen = ({ navigation, route }: any) => {
   
   // 检测平板横屏模式
   const { useTabletLayout, isTablet } = useResponsiveLayout();
+  
+  // 离线模式
+  const { offlineMode, setOfflineMode } = useAppConfig();
 
   const layers = usePreviewStore(state => state.layers);
   const background = usePreviewStore(state => state.background);
@@ -188,6 +195,42 @@ const PreviewScreen = ({ navigation, route }: any) => {
       setGenerationContextInStore(routeGenerationContext);
     }
   }, [routeGenerationContext, setGenerationContextInStore]);
+
+  // 完成会话记录并保存（仅在正常模式下）
+  useEffect(() => {
+    if (playbackMode) {
+      return;
+    }
+    
+    if (!SessionRecorder.isRecording()) {
+      return;
+    }
+    
+    // 确保有足够的数据后再记录
+    if (layers.length === 0 && !background.imageUri) {
+      return;
+    }
+    
+    console.log('📝 Recording preview step...');
+    
+    // 记录预览步骤
+    SessionRecorder.recordPreview(
+      layers,
+      background,
+      generationContext,
+      background.imageUri || undefined
+    );
+    
+    // 完成会话并保存
+    (async () => {
+      try {
+        await SessionRecorder.finalizeSession();
+        console.log('✅ Session saved successfully');
+      } catch (error) {
+        console.error('❌ Failed to save session:', error);
+      }
+    })();
+  }, [playbackMode, layers, background, generationContext]);
 
   useEffect(() => {
     if (params.imageBase64 && !baseImageBase64) {
@@ -399,6 +442,7 @@ const PreviewScreen = ({ navigation, route }: any) => {
 
   const handleBackgroundPick = useCallback(async () => {
     const image = await pickImageFromLibrary({
+      mediaType: 'photo',
       includeBase64: false,
       quality: 0.9,
     });
@@ -470,17 +514,39 @@ const PreviewScreen = ({ navigation, route }: any) => {
               isTablet && styles.iconTablet,
             ]} />
           </TouchableOpacity>
-          <Text style={[
-            styles.navTitle,
-            isTablet && styles.navTitleTablet,
-          ]}>预览与微调</Text>
-          <TouchableOpacity onPress={() => setPerformanceMode(
-              performanceMode === 'full' ? 'lite' : 'full',
-            )}>
-            <View style={styles.modeBadge}>
-              <Text style={styles.modeBadgeText}>{performanceLabel}</Text>
-            </View>
-          </TouchableOpacity>
+          
+          {playbackMode ? (
+            <>
+              <Text style={[
+                styles.navTitle,
+                isTablet && styles.navTitleTablet,
+              ]}>回放模式</Text>
+              <TouchableOpacity 
+                onPress={() => {
+                  PlaybackService.clearSession();
+                  setOfflineMode(false);
+                  navigation.navigate('ChatScreen');
+                }}
+                style={styles.exitPlaybackButton}
+              >
+                <Text style={styles.exitPlaybackText}>退出回放</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <Text style={[
+                styles.navTitle,
+                isTablet && styles.navTitleTablet,
+              ]}>预览与微调</Text>
+              <TouchableOpacity onPress={() => setPerformanceMode(
+                  performanceMode === 'full' ? 'lite' : 'full',
+                )}>
+                <View style={styles.modeBadge}>
+                  <Text style={styles.modeBadgeText}>{performanceLabel}</Text>
+                </View>
+              </TouchableOpacity>
+            </>
+          )}
         </View>
 
         <View style={[
@@ -655,6 +721,19 @@ const styles = StyleSheet.create({
   modeBadgeText: {
     fontSize: 12,
     color: '#5946D2',
+  },
+  exitPlaybackButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: '#FFF4E6',
+    borderWidth: 1,
+    borderColor: '#FF9800',
+  },
+  exitPlaybackText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#E65100',
   },
   body: {
     flex: 1,

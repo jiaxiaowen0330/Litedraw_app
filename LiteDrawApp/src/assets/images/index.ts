@@ -65,6 +65,15 @@ const examples = {
   layoutWhitespace: require('./examples/layout-whitespace.png'),
 };
 
+// 预设素材（用于离线演示）
+const presets = {
+  // 户外露营主题
+  campingBackground: require('./examples/camping-background.png'),
+  campingTent: require('./examples/camping-tent.png'),
+  hikerBackpack: require('./examples/hiker-backpack.png'),
+  campingText: require('./examples/camping-text.png'),
+};
+
 // 导出所有图片
 export const images = {
   icons,
@@ -72,6 +81,7 @@ export const images = {
   products,
   decorations,
   examples,
+  presets,
 };
 
 // 类型定义
@@ -81,3 +91,4 @@ export type BackgroundName = keyof typeof backgrounds;
 export type ProductName = keyof typeof products;
 export type DecorationName = keyof typeof decorations;
 export type ExampleName = keyof typeof examples;
+export type PresetName = keyof typeof presets;

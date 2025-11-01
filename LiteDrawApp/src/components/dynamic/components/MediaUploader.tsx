@@ -52,12 +52,25 @@ const MediaUploader: React.FC<MediaUploaderProps> = ({
         });
         valueMap.delete(slotConfig.id);
       } else {
+        // 处理 defaultUri：如果是 require() 返回的 number，转换为 uri
+        let uriValue = slotConfig.defaultUri ?? null;
+        if (typeof uriValue === 'number') {
+          try {
+            const resolvedSource = Image.resolveAssetSource(uriValue);
+            uriValue = resolvedSource?.uri || null;
+          } catch (error) {
+            console.warn('Failed to resolve image source:', error);
+            uriValue = null;
+          }
+        }
+        
         ordered.push({
           id: slotConfig.id,
           label: slotConfig.label,
           enabled: slotConfig.defaultEnabled ?? true,
-          uri: slotConfig.defaultUri ?? null,
+          uri: uriValue,
           custom: false,
+          metadata: slotConfig.metadata,
         });
       }
     });
@@ -252,11 +265,22 @@ const MediaUploader: React.FC<MediaUploaderProps> = ({
                 activeOpacity={0.85}
               >
                 {slot.uri ? (
-                  <Image source={{ uri: slot.uri }} style={styles.thumbnailImage} />
+                  <Image 
+                    source={{ uri: slot.uri }} 
+                    style={styles.thumbnailImage}
+                    resizeMode="cover"
+                  />
+                ) : slotConfig?.defaultUri ? (
+                  <Image
+                    source={typeof slotConfig.defaultUri === 'number' ? slotConfig.defaultUri : { uri: slotConfig.defaultUri }}
+                    style={styles.thumbnailImage}
+                    resizeMode="cover"
+                  />
                 ) : slotConfig?.placeholderImage ? (
                   <Image
                     source={slotConfig.placeholderImage}
                     style={styles.thumbnailImage}
+                    resizeMode="cover"
                   />
                 ) : (
                   <View style={styles.placeholder}>

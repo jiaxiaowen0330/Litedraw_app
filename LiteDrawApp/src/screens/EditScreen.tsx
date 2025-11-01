@@ -31,6 +31,8 @@ import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import TabletSplitView from '../components/tablet/TabletSplitView';
 import EditPreviewPanel from '../components/tablet/EditPreviewPanel';
 import { getResponsiveSpacing, getResponsiveFontSize } from '../utils/layoutHelpers';
+import PlaybackService from '../services/PlaybackService';
+import SessionRecorder from '../utils/sessionRecorder';
 
 interface EditScreenRouteParams {
   layoutConfig?: DynamicLayoutConfig;
@@ -38,6 +40,7 @@ interface EditScreenRouteParams {
   chatHistory?: string;
   selectedOptions?: Record<string, string[]>;
   layerPlan?: LayerGenerationPlan;
+  playbackMode?: boolean;
 }
 
 const EditScreen = ({ navigation, route }: any) => {
@@ -45,6 +48,9 @@ const EditScreen = ({ navigation, route }: any) => {
   
   // 检测平板横屏模式
   const { useTabletLayout, isTablet } = useResponsiveLayout();
+  
+  // 回放模式
+  const playbackMode = params.playbackMode ?? false;
 
   const layoutConfigParam = params.layoutConfig;
   
@@ -111,11 +117,20 @@ const EditScreen = ({ navigation, route }: any) => {
   }, [componentState, layoutConfig, syncUiStateWithStore]);
 
   const handleComponentChange = useCallback((componentId: string, value: any) => {
-    setComponentState(prev => ({
-      ...prev,
-      [componentId]: value,
-    }));
-  }, []);
+    setComponentState(prev => {
+      const updated = {
+        ...prev,
+        [componentId]: value,
+      };
+      
+      // 在正常模式下记录UI状态
+      if (!playbackMode && SessionRecorder.isRecording()) {
+        SessionRecorder.updateEditUiState(updated);
+      }
+      
+      return updated;
+    });
+  }, [playbackMode]);
   
   // ============================================================================
   // 🔥 素材详情弹窗功能
@@ -196,6 +211,12 @@ const EditScreen = ({ navigation, route }: any) => {
    * AI生成单个素材（从弹窗中调用）
    */
   const handleGenerateSingleMaterial = useCallback(async (material: MaterialData, componentId: string) => {
+    // 🔥 回放模式保护
+    if (playbackMode) {
+      Alert.alert('回放模式', '回放模式下不支持重新生成素材');
+      return;
+    }
+    
     if (!material || !material.prompt) {
       Alert.alert('无法生成', '缺少提示词信息');
       return;
@@ -341,6 +362,12 @@ const EditScreen = ({ navigation, route }: any) => {
    * 移除背景（抠图）
    */
   const handleRemoveBackground = useCallback(async (material: MaterialData, componentId: string) => {
+    // 🔥 回放模式保护
+    if (playbackMode) {
+      Alert.alert('回放模式', '回放模式下不支持移除背景操作');
+      return;
+    }
+    
     if (!material || !material.uri) {
       Alert.alert('无法抠图', '该素材尚未生成');
       return;
@@ -446,6 +473,12 @@ const EditScreen = ({ navigation, route }: any) => {
    * 一键生成所有素材
    */
   const handleGenerateAllMaterials = useCallback(async (componentId: string) => {
+    // 🔥 回放模式保护
+    if (playbackMode) {
+      Alert.alert('回放模式', '回放模式下不支持批量生成素材');
+      return;
+    }
+    
     console.log(`\n🚀 一键生成所有素材: ${componentId}`);
     
     // 从 componentState 获取素材列表
@@ -629,7 +662,23 @@ const EditScreen = ({ navigation, route }: any) => {
     try {
       console.log('\n📦 开始生成预览');
       
-      // 🔥 新流程：收集素材数据
+      // 🎬 离线模式：直接跳转到离线预览页面
+      if (playbackMode) {
+        console.log('🎬 [OFFLINE MODE] Navigating to OfflinePreviewScreen');
+        
+        // 等待一下，模拟加载过程
+        await new Promise(resolve => setTimeout(resolve, 500));
+        
+        // 直接跳转到离线预览页面
+        navigation.navigate('OfflinePreviewScreen', {
+          previewImageKey: 'campingBackground', // 使用预设背景图
+        });
+        
+        setIsSubmitting(false);
+        return;
+      }
+      
+      // 🔥 在线模式 - 新流程：收集素材数据
       if (params.layerPlan) {
         console.log('🎨 使用新的素材组装流程');
         
@@ -666,10 +715,11 @@ const EditScreen = ({ navigation, route }: any) => {
           layerPlan: params.layerPlan,
           materialsData: materialsCollectionData,
           originalPayload: payload,
+          playbackMode: false, // 在线模式明确设置为 false
         });
         
       } else {
-        // 🔴 旧流程：重新分析图层（兼容没有图层计划的情况）
+        // 🔴 在线模式 - 旧流程：重新分析图层（兼容没有图层计划的情况）
         console.log('⚠️ 没有图层计划，使用旧流程');
         
         const analysisPayload = {
@@ -703,6 +753,7 @@ const EditScreen = ({ navigation, route }: any) => {
           statusText: '正在分析图层计划...',
           layerPlan: layerPlan,
           originalPayload: payload,
+          playbackMode: false, // 在线模式明确设置为 false
         });
       }
 
@@ -769,8 +820,8 @@ const EditScreen = ({ navigation, route }: any) => {
                   <View key={category} style={styles.selectedOptionBlock}>
                     <Text style={styles.selectedOptionTitle}>{category}</Text>
                     <View style={styles.selectedOptionTags}>
-                      {values.map(value => (
-                        <View key={value} style={styles.selectedOptionTag}>
+                      {values.map((value, index) => (
+                        <View key={`${category}-${index}`} style={styles.selectedOptionTag}>
                           <Text style={styles.selectedOptionTagText}>{value}</Text>
                         </View>
                       ))}
