@@ -123,57 +123,6 @@ export const OUTDOOR_CAMPING_SESSION: SessionRecord = {
           },
           sections: [
             {
-              id: 'composition-section',
-              title: '画面构图',
-              components: [
-                {
-                  id: 'aspect-ratio',
-                  type: 'ratio-selector',
-                  title: '画布比例',
-                  options: [
-                    { id: '3:4', label: '3:4', width: 32, height: 42 },
-                    { id: '9:16', label: '9:16', width: 32, height: 56 },
-                    { id: '1:1', label: '1:1', width: 40, height: 40 },
-                    { id: '16:9', label: '16:9', width: 56, height: 32 }
-                  ],
-                  defaultOptionId: '3:4'
-                }
-              ]
-            },
-            {
-              id: 'color-section',
-              title: '色彩调性',
-              components: [
-                {
-                  id: 'color-tone',
-                  type: 'chip-group',
-                  title: '主色调',
-                  multiple: false,
-                  options: [
-                    { id: 'warm-tone', label: '暖色系' },
-                    { id: 'cool-tone', label: '冷色系' },
-                    { id: 'natural-tone', label: '自然原色' },
-                    { id: 'morandi-tone', label: '莫兰迪色' }
-                  ],
-                  defaultValue: ['warm-tone']
-                },
-                {
-                  id: 'brightness',
-                  type: 'slider-group',
-                  title: '亮度调整',
-                  sliders: [
-                    {
-                      id: 'brightness-value',
-                      label: '明度',
-                      min: -30,
-                      max: 30,
-                      defaultValue: 10
-                    }
-                  ]
-                }
-              ]
-            },
-            {
               id: 'materials-section',
               title: '图层素材',
               components: [
@@ -264,7 +213,93 @@ export const OUTDOOR_CAMPING_SESSION: SessionRecord = {
                   ]
                 }
               ]
+            },
+            {
+              id: 'composition-section',
+              title: '画面构图',
+              components: [
+                {
+                  id: 'aspect-ratio',
+                  type: 'ratio-selector',
+                  title: '画布比例',
+                  options: [
+                    { id: '3:4', label: '3:4', width: 32, height: 42 },
+                    { id: '9:16', label: '9:16', width: 32, height: 56 },
+                    { id: '1:1', label: '1:1', width: 40, height: 40 },
+                    { id: '16:9', label: '16:9', width: 56, height: 32 }
+                  ],
+                  defaultOptionId: '3:4'
+                }
+              ]
+            },
+            {
+              id: 'color-section',
+              title: '色彩调性',
+              components: [
+                {
+                  id: 'color-palette',
+                  type: 'color-palette',
+                  title: '色彩方案',
+                  options: [
+                    {
+                      id: 'warm-sunset',
+                      label: '暖色日落',
+                      colors: ['#FF9A56', '#FFB347', '#FFC470']
+                    },
+                    {
+                      id: 'cool-mountain',
+                      label: '清新山野',
+                      colors: ['#6FA8DC', '#93C5FD', '#BAE6FD']
+                    },
+                    {
+                      id: 'natural-earth',
+                      label: '自然大地',
+                      colors: ['#8B7355', '#A0826D', '#C9ADA7']
+                    },
+                    {
+                      id: 'vibrant-adventure',
+                      label: '活力探险',
+                      colors: ['#FB923C', '#34D399', '#FBBF24']
+                    }
+                  ],
+                  defaultOptionId: 'warm-sunset'
+                },
+                {
+                  id: 'brightness',
+                  type: 'slider-group',
+                  title: '光线调节',
+                  sliders: [
+                    {
+                      id: 'brightness-value',
+                      label: '亮度',
+                      min: -30,
+                      max: 30,
+                      defaultValue: 10
+                    },
+                    {
+                      id: 'contrast-value',
+                      label: '对比度',
+                      min: -20,
+                      max: 20,
+                      defaultValue: 5
+                    }
+                  ]
+                },
+                {
+                  id: 'atmosphere',
+                  type: 'chip-group',
+                  title: '氛围感',
+                  multiple: true,
+                  options: [
+                    { id: 'warm-glow', label: '温暖光晕' },
+                    { id: 'misty', label: '薄雾效果' },
+                    { id: 'golden-hour', label: '黄金时刻' }
+                  ],
+                  defaultValue: ['warm-glow', 'golden-hour']
+                }
+              ]
             }
+            
           ]
         }
       },

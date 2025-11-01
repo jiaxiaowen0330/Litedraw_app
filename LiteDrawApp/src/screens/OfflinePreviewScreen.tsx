@@ -119,23 +119,24 @@ const OfflinePreviewScreen: React.FC<OfflinePreviewScreenProps> = ({
   }, [layers]);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
       <GradientBackground />
+      
+      <SafeAreaView style={styles.safeArea}>
+        {/* 导航栏 */}
+        <View style={styles.navigationBar}>
+          <TouchableOpacity onPress={handleGoBack}>
+            <Image source={images.icons.back} style={styles.backIcon} />
+          </TouchableOpacity>
+          <Text style={styles.navTitle}>预览与微调</Text>
+          <View style={styles.offlineBadge}>
+            <Text style={styles.offlineBadgeText}>离线</Text>
+          </View>
+        </View>
 
-      {/* 导航栏 */}
-      <View style={styles.navigationBar}>
-        <TouchableOpacity onPress={handleGoBack}>
-          <Image source={images.icons.back} style={styles.backIcon} />
-        </TouchableOpacity>
-        <Text style={styles.navTitle}>离线预览</Text>
-        <TouchableOpacity onPress={handleExitOffline} style={styles.exitButton}>
-          <Text style={styles.exitButtonText}>退出离线</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* 主内容区 */}
-      <View style={styles.body}>
+        {/* 主内容区 */}
+        <View style={styles.body}>
         {/* 预览图区域 */}
         <View style={styles.previewContainer}>
           {previewImageUri ? (
@@ -205,13 +206,17 @@ const OfflinePreviewScreen: React.FC<OfflinePreviewScreenProps> = ({
           </TouchableOpacity>
         </View>
       </View>
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 };
 
 // 样式（参考 PreviewScreen）
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
+  },
+  safeArea: {
     flex: 1,
   },
   navigationBar: {
@@ -232,18 +237,16 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#141414',
   },
-  exitButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 14,
-    backgroundColor: '#FFF4E6',
-    borderWidth: 1,
-    borderColor: '#FF9800',
+  offlineBadge: {
+    backgroundColor: '#7667FA',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
-  exitButtonText: {
-    fontSize: 12,
+  offlineBadgeText: {
+    fontSize: 10,
     fontWeight: '600',
-    color: '#E65100',
+    color: '#FFFFFF',
   },
   body: {
     flex: 1,
@@ -252,19 +255,19 @@ const styles = StyleSheet.create({
   previewContainer: {
     flex: 1,
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingVertical: 16,
     justifyContent: 'center',
     alignItems: 'center',
   },
   previewImage: {
-    width: SCREEN_WIDTH - 32,
-    height: (SCREEN_WIDTH - 32) * 1.33, // 3:4 比例
+    width: Math.min(SCREEN_WIDTH - 32, 400),
+    height: Math.min((SCREEN_WIDTH - 32) * 1.33, 533), // 3:4 比例
     borderRadius: 16,
     backgroundColor: '#F5F5F5',
   },
   placeholderContainer: {
-    width: SCREEN_WIDTH - 32,
-    height: (SCREEN_WIDTH - 32) * 1.33,
+    width: Math.min(SCREEN_WIDTH - 32, 400),
+    height: Math.min((SCREEN_WIDTH - 32) * 1.33, 533),
     borderRadius: 16,
     backgroundColor: '#F5F5F5',
     justifyContent: 'center',
@@ -275,7 +278,7 @@ const styles = StyleSheet.create({
     color: '#9CA3AF',
   },
   layersSection: {
-    paddingVertical: 20,
+    paddingVertical: 16,
     paddingHorizontal: 16,
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 24,
@@ -285,6 +288,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 8,
     elevation: 5,
+    maxHeight: 220,
   },
   layersSectionHeader: {
     flexDirection: 'row',
@@ -356,8 +360,8 @@ const styles = StyleSheet.create({
   buttonContainer: {
     flexDirection: 'row',
     paddingHorizontal: 16,
-    paddingBottom: 28,
-    paddingTop: 16,
+    paddingBottom: 12,
+    paddingTop: 12,
     gap: 12,
     backgroundColor: '#FFFFFF',
   },

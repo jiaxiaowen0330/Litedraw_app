@@ -197,12 +197,12 @@ const OfflineEditScreen = ({ navigation, route }: any) => {
         {/* 底部生成按钮 */}
         <View style={styles.bottomBar}>
           <GradientButton
-            text="生成预览"
             onPress={handleGeneratePreview}
             style={styles.generateButton}
-            textStyle={styles.generateButtonText}
             disabled={false}
-          />
+          >
+            <Text style={styles.generateButtonText}>生成预览</Text>
+          </GradientButton>
         </View>
       </SafeAreaView>
     </GradientBackground>
