@@ -47,6 +47,31 @@ const decorations = {
 const examples = {
   generatedImage: require('./examples/generated-skincare.png'),
   previewImage: require('./examples/previewimg.png'),
+  
+  // 🔥 图层素材（自动生成）
+  layerBackground: require('./examples/layer-background.png'),
+  layerBottle: require('./examples/layer-bottle.png'),
+  layerLeaves: require('./examples/layer-leaves.png'),
+  layerDroplets: require('./examples/layer-droplets.png'),
+  
+  // 🔥 配色变体（自动生成）
+  variantGreen: require('./examples/variant-green.png'),
+  variantWhite: require('./examples/variant-white.png'),
+  variantPink: require('./examples/variant-pink.png'),
+  
+  // 🔥 布局示例（自动生成）
+  layoutCentral: require('./examples/layout-central.png'),
+  layoutDiagonal: require('./examples/layout-diagonal.png'),
+  layoutWhitespace: require('./examples/layout-whitespace.png'),
+};
+
+// 预设素材（用于离线演示）
+const presets = {
+  // 户外露营主题
+  campingBackground: require('./examples/camping-background.png'),
+  campingTent: require('./examples/camping-tent.png'),
+  hikerBackpack: require('./examples/hiker-backpack.png'),
+  campingText: require('./examples/camping-text.png'),
 };
 
 // 导出所有图片
@@ -56,6 +81,7 @@ export const images = {
   products,
   decorations,
   examples,
+  presets,
 };
 
 // 类型定义
@@ -65,3 +91,4 @@ export type BackgroundName = keyof typeof backgrounds;
 export type ProductName = keyof typeof products;
 export type DecorationName = keyof typeof decorations;
 export type ExampleName = keyof typeof examples;
+export type PresetName = keyof typeof presets;

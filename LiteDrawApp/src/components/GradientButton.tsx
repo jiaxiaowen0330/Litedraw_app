@@ -1,17 +1,34 @@
 import React from 'react';
 import { TouchableOpacity, StyleSheet, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 interface GradientButtonProps {
   onPress: () => void;
   children: React.ReactNode;
   style?: any;
+  disabled?: boolean;
 }
 
-const GradientButton: React.FC<GradientButtonProps> = ({ onPress, children, style }) => {
+const GradientButton: React.FC<GradientButtonProps> = ({
+  onPress,
+  children,
+  style,
+  disabled = false,
+}) => {
+  const { isTablet } = useResponsiveLayout();
+
   return (
-    <TouchableOpacity onPress={onPress} style={[styles.button, style]}>
-      <View style={styles.container}>
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.button, style, disabled && styles.buttonDisabled]}
+      activeOpacity={disabled ? 1 : undefined}
+    >
+      <View style={[
+        styles.container,
+        isTablet && styles.containerTablet,
+      ]}>
         <Svg height="100%" width="100%" style={styles.svg}>
           <Defs>
             <LinearGradient id="gradient" x1="20%" y1="20%" x2="100%" y2="90%">
@@ -32,12 +49,10 @@ const GradientButton: React.FC<GradientButtonProps> = ({ onPress, children, styl
 const styles = StyleSheet.create({
   button: {
     borderRadius: 18,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2.88,
-    elevation: 3,
     overflow: 'hidden',
+  },
+  buttonDisabled: {
+    opacity: 0.5,
   },
   container: {
     height: 50,
@@ -56,6 +71,10 @@ const styles = StyleSheet.create({
   content: {
     zIndex: 1,
     paddingVertical: 8,
+  },
+  // 🔥 平板专用样式
+  containerTablet: {
+    height: 56,
   },
 });
 

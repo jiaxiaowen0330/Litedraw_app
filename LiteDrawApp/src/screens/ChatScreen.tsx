@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import axios from 'axios';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { 
   View, 
   Text, 
@@ -8,253 +9,641 @@ import {
   StyleSheet, 
   SafeAreaView, 
   Image, 
-  ScrollView 
+  ScrollView,
+  Switch
 } from 'react-native';
 import GradientBackground from '../components/GradientBackground';
 import GradientButton from '../components/GradientButton';
 import { images } from '../assets/images';
+import { DynamicLayoutConfig } from '../types/editLayout';
+import {
+  normalizeLayoutResponse,
+  createFallbackLayoutResult,
+} from '../utils/layoutGeneration';
+import { LIVE_SERVER_BASE_URL } from '../config/api';
+import { logApiRequest, logApiResponse, logApiError } from '../utils/apiLogger';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import TabletSplitView from '../components/tablet/TabletSplitView';
+import { useAppConfig } from '../context/AppConfigContext';
+import { useSessionStore } from '../store/useSessionStore';
+import PlaybackService from '../services/PlaybackService';
+import SessionRecorder from '../utils/sessionRecorder';
+import OfflineModeToggle from '../components/OfflineModeToggle';
+import SessionSuggestions from '../components/SessionSuggestions';
+import SessionDrawer from '../components/SessionDrawer';
+
+interface LayoutGenerationResult {
+  textResponse: string;
+  layoutConfig: DynamicLayoutConfig;
+  usedFallback: boolean;
+  infoMessage?: string;
+}
+
+const requestLayoutFromPrimaryEndpoint = async (
+  promptTemplate: string,
+  chatHistory: string,
+  selectedOptions: Record<string, string[]>,
+): Promise<LayoutGenerationResult | null> => {
+  const generateLayoutUrl = `${LIVE_SERVER_BASE_URL}/generate-layout`;
+  const generateLayoutParams = {
+    prompt: promptTemplate,
+    chat_history: chatHistory,
+    selected_options: selectedOptions,
+  };
+  logApiRequest('generate-layout', generateLayoutUrl, generateLayoutParams);
+  
+  const response = await axios.post(generateLayoutUrl, generateLayoutParams);
+  
+  logApiResponse('generate-layout', response.status, response.data);
+  const normalized = normalizeLayoutResponse(response.data);
+  if (!normalized) {
+    return null;
+  }
+
+  const usedFallback = Boolean(response.data?.error);
+
+  return {
+    textResponse: normalized.textResponse,
+    layoutConfig: normalized.layoutConfig,
+    usedFallback,
+    infoMessage: usedFallback
+      ? '后端返回兜底布局，请检查 /generate-layout 的实现。'
+      : undefined,
+  };
+};
+
+const fetchLayoutConfiguration = async (
+  promptTemplate: string,
+  chatHistory: string,
+  selectedOptions: Record<string, string[]>,
+): Promise<LayoutGenerationResult> => {
+  try {
+    const primaryResult = await requestLayoutFromPrimaryEndpoint(
+      promptTemplate,
+      chatHistory,
+      selectedOptions,
+    );
+
+    if (primaryResult) {
+      return primaryResult;
+    }
+
+    // 后端返回数据不完整，使用本地兜底
+    console.warn('后端返回数据不完整，使用本地兜底配置');
+    return buildLocalFallbackResult('后端返回数据不完整，已使用本地兜底配置。');
+  } catch (error: any) {
+    // 调用失败，使用本地兜底
+    if (axios.isAxiosError(error)) {
+      logApiError('generate-layout', error);
+      const fallbackMessage = `调用 /generate-layout 失败${
+        error.response?.status ? `（HTTP ${error.response.status}）` : ''
+      }，已使用本地兜底配置。`;
+      console.warn(fallbackMessage, error);
+      return buildLocalFallbackResult(fallbackMessage);
+    }
+    throw error;
+  }
+};
+
+const buildLocalFallbackResult = (infoMessage?: string): LayoutGenerationResult => {
+  const fallback = createFallbackLayoutResult();
+  return {
+    textResponse: fallback.textResponse,
+    layoutConfig: fallback.layoutConfig,
+    usedFallback: true,
+    infoMessage,
+  };
+};
 
 const ChatScreen = ({ navigation }: any) => {
+  // 检测平板横屏模式
+  const { useTabletLayout, isTablet } = useResponsiveLayout();
+  
+  // 离线模式和回放
+  const { offlineMode, setOfflineMode } = useAppConfig();
+  const { initialize: initializeSessionStore } = useSessionStore();
+  
+  // 侧边栏状态
+  const [drawerVisible, setDrawerVisible] = useState(false);
+
+  const createWelcomeMessage = useCallback(() => ({
+    _id: `bot-welcome-${Date.now()}`,
+    text: '你好！有什么创作想法，随时可以告诉我。我可以帮你把模糊的想法变成具体的图片。👋',
+    createdAt: new Date(),
+    user: { _id: 2, name: 'Bot' },
+  }), []);
+
   const [inputText, setInputText] = useState('');
-  const [selectedOptions, setSelectedOptions] = useState({
-    mainCharacter: [] as string[],
-    background: [] as string[],
-    textStyle: [] as string[],
-    products: [] as string[]
-  });
+  
+  // 初始化 SessionStore
+  useEffect(() => {
+    initializeSessionStore();
+  }, []);
+  
+  // Prompts for the LLM
+  const FORM_GENERATION_PROMPT = `You are an AI assistant for a text-to-image application. Your task is to understand a user's initial, often vague, request and help them clarify it by generating a multiple-choice form.
 
-  const toggleOption = (category: keyof typeof selectedOptions, option: string) => {
-    setSelectedOptions(prev => ({
-      ...prev,
-      [category]: prev[category].includes(option)
-        ? prev[category].filter(item => item !== option)
-        : [...prev[category], option]
-    }));
+Analyze the user's request: {USER_PROMPT}
+
+Based on the request, generate a JSON object containing a text response and a form. The text response should be a friendly confirmation and a prompt to fill out the form. The form should consist of 2-4 questions that explore the most important aspects of the image (e.g., subject focus, desired mood, general style direction, storytelling intent). Each question should have a title and 2-4 options that remain high-level categories or exploratory directions—avoid overly specific presets, advanced configuration settings, or numeric values. Keep the form focused on discovery so the follow-up editing interface can handle detailed fine-tuning.
+
+Your entire output must be a single JSON object. Do not include any text outside of this JSON object.
+
+Example user request: "A knight fighting a dragon"
+Example JSON output:
+{
+  "text_response": "Sounds exciting! To help me create the perfect image of a knight fighting a dragon, please provide a few more details using the form below.",
+  "form": [
+    {
+      "title": "Style Direction",
+      "options": ["Epic fantasy painting", "Painterly illustration", "Graphic poster", "Comic-style action"]
+    },
+    {
+      "title": "Duel Focus",
+      "options": ["Knight-led hero shot", "Dragon as dominant figure", "Balanced duel composition", "Wide scene showcasing environment"]
+    },
+    {
+      "title": "Mood",
+      "options": ["Triumphant and bold", "Tense and dramatic", "Dark and ominous", "Hopeful dawn atmosphere"]
+    }
+  ]
+}
+`;
+
+  const PROMPT_SUMMARIZATION_PROMPT = `You are an expert text-to-image prompt writer. Your task is to synthesize a conversation history and a set of selected options into a single, detailed, and coherent prompt for an AI image generator like Midjourney or Stable Diffusion.
+
+The final prompt must be in English.
+
+Combine the user's initial ideas from the chat with their specific choices from the form. Create a rich, descriptive paragraph. Include details about the subject, the environment, the style, the mood, lighting, and composition.
+
+Here is the context:
+---
+Chat History:
+{CHAT_HISTORY}
+---
+Selected Options:
+{SELECTED_OPTIONS}
+---
+
+Based on all this information, generate the final, detailed text-to-image prompt.`;
+
+  // State Management
+  interface IMessage {
+    _id: number | string;
+    text: string;
+    createdAt: Date;
+    user: { _id: number | string; name?: string };
+    form?: Array<{ title: string; options: string[] }>;
+    isTyping?: boolean;
+  }
+
+  const [messages, setMessages] = useState<IMessage[]>([createWelcomeMessage()]);
+  const [selectedOptions, setSelectedOptions] = useState<Record<string, string[]>>({});
+  const [isGeneratingEdit, setIsGeneratingEdit] = useState(false);
+
+
+  const scrollViewRef = useRef<ScrollView>(null);
+
+  const latestFormSections = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (message.user._id === 2 && Array.isArray(message.form) && message.form.length > 0) {
+        return message.form;
+      }
+    }
+    return null;
+  }, [messages]);
+
+  const isFormComplete = useMemo(() => {
+    if (!latestFormSections || latestFormSections.length === 0) {
+      return true;
+    }
+    return latestFormSections.every(section => {
+      const selections = selectedOptions[section.title] ?? [];
+      return selections.length > 0;
+    });
+  }, [latestFormSections, selectedOptions]);
+
+  const isGenerateButtonDisabled =
+    isGeneratingEdit || (latestFormSections ? !isFormComplete : false);
+
+  useEffect(() => {
+    if (scrollViewRef.current) {
+      scrollViewRef.current.scrollToEnd({ animated: true });
+    }
+  }, [messages]);
+
+  const toggleOption = (category: string, option: string) => {
+    setSelectedOptions(prev => {
+      const currentSelections = prev[category] || [];
+      const newSelections = currentSelections.includes(option)
+        ? currentSelections.filter(item => item !== option)
+        : [...currentSelections, option];
+      const updated = {
+        ...prev,
+        [category]: newSelections
+      };
+      
+      // 在线模式下记录用户选择
+      if (!offlineMode && SessionRecorder.isRecording()) {
+        SessionRecorder.updateFormSelections(updated);
+      }
+      
+      return updated;
+    });
   };
 
-  // 模拟用户输入的内容
-  const userInput = "我是一个小红书户外运动博主，我想要生成一张户外登山的穿搭封面图，远处是山峰云海，图片上方配有一些文字和商品小插图";
+  const handleSend = async () => {
+    if (inputText.trim().length === 0) {
+      return;
+    }
 
-  // 模拟机器人回复
-  const botResponse = "作为一名小红书户外运动博主，你想要一张户外登山穿搭封面图，画面主体是你的登山穿搭，背景是远处的山峰云海，图片上方还要添加文字和商品小插图，对吧？为了更精准地呈现你想要的画面，请你从以下选项中选择或告诉我更多细节：";
+    const newUserMessage: IMessage = {
+      _id: Math.random(),
+      text: inputText.trim(),
+      createdAt: new Date(),
+      user: { _id: 1 }, // User
+    };
 
-  const handleGenerateEdit = () => {
-    navigation.navigate('LoadingScreen', { destination: 'EditScreen', duration: 4000 });
-  };
+    const updatedMessages = [...messages, newUserMessage];
+    setMessages(updatedMessages);
+    const userPrompt = inputText.trim();
+    setInputText('');
 
-  return (
-    <GradientBackground style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <StatusBar barStyle="dark-content" backgroundColor="#F1F0FF" />
+    const isFirstUserMessage = updatedMessages.filter(m => m.user._id === 1).length === 1;
+    
+    const typingMessageId = `typing-${Date.now()}`;
+    const typingMessage: IMessage = {
+      _id: typingMessageId,
+      text: 'Agent 输入中...',
+      createdAt: new Date(),
+      user: { _id: 2, name: 'Bot' },
+      isTyping: true,
+    };
+    setMessages(prev => [...prev, typingMessage]);
+
+    try {
+      let responseData;
+      
+      // 离线模式：从 PlaybackService 获取数据
+      if (offlineMode && PlaybackService.hasActiveSession()) {
+        console.log('🎬 [OFFLINE] Using playback data for form generation');
+        await PlaybackService.simulateLoading(800, 1200);
         
-        {/* 导航栏 */}
-        <View style={styles.navigationBar}>
-          <Image source={images.icons.menu} style={styles.menuIcon} />
-          <Text style={styles.navTitle}>新对话</Text>
-          <Image source={images.icons.profile} style={styles.profileIcon} />
-        </View>
+        const formResponse = PlaybackService.getFormGenerationResponse();
+        if (formResponse) {
+          responseData = formResponse;
+        } else {
+          throw new Error('No form data available in playback session');
+        }
+      } 
+      // 在线模式：调用API
+      else {
+        const serverUrl = `${LIVE_SERVER_BASE_URL}/generate-json`;
+        const prompt = isFirstUserMessage 
+          ? FORM_GENERATION_PROMPT.replace('{USER_PROMPT}', userPrompt)
+          : userPrompt;
+        
+        logApiRequest('generate-json', serverUrl, { prompt });
+        const response = await axios.post(serverUrl, { prompt });
+        logApiResponse('generate-json', response.status, response.data);
+        
+        responseData = response.data;
+        
+        // 开始记录会话（首次用户消息时）
+        if (isFirstUserMessage) {
+          SessionRecorder.startSession(userPrompt);
+          SessionRecorder.recordFormGeneration(
+            { prompt: userPrompt },
+            responseData,
+            {}
+          );
+        }
+      }
 
-        {/* 聊天内容区域 */}
-        <ScrollView style={styles.chatContainer} showsVerticalScrollIndicator={false}>
+      if (responseData) {
+        let botResponseText = 'Sorry, I had trouble understanding that.';
+        let form;
+
+        // If we expect a form, try to parse it
+        if (isFirstUserMessage) {
+          try {
+            const parsedData = responseData.json_object
+              ? responseData.json_object
+              : typeof responseData.text_response === 'string'
+              ? JSON.parse(responseData.text_response)
+              : responseData;
+            botResponseText = parsedData.text_response;
+            form = parsedData.form;
+            
+            // 在离线模式下，预填充用户选择
+            if (offlineMode && PlaybackService.hasActiveSession()) {
+              const savedSelections = PlaybackService.getFormUserSelections();
+              if (savedSelections) {
+                setSelectedOptions(savedSelections);
+              } else {
+                setSelectedOptions({});
+              }
+            } else {
+              setSelectedOptions({});
+            }
+          } catch (e) {
+            console.error("Failed to parse form JSON:", e);
+            botResponseText = "抱歉，我生成表单时遇到了问题。我们可以先聊聊您想画什么。";
+          }
+        } else {
+          botResponseText = responseData.text_response;
+        }
+
+        const newBotMessage: IMessage = {
+          _id: Math.random(),
+          text: botResponseText,
+          createdAt: new Date(),
+          user: { _id: 2, name: 'Bot' },
+          form: form,
+        };
+        setMessages(prevMessages => {
+          const filteredMessages =
+            typingMessageId !== null
+              ? prevMessages.filter(message => message._id !== typingMessageId)
+              : prevMessages;
+          return [...filteredMessages, newBotMessage];
+        });
+      } else if (typingMessageId !== null) {
+        setMessages(prevMessages =>
+          prevMessages.filter(message => message._id !== typingMessageId),
+        );
+      }
+    } catch (error) {
+      console.error("Error fetching from server:", error);
+      
+      if (axios.isAxiosError(error)) {
+        logApiError('generate-json', error);
+      }
+      
+      const errorBotMessage: IMessage = {
+        _id: Math.random(),
+        text: '抱歉，连接服务器失败，请检查后台服务和网络连接。',
+        createdAt: new Date(),
+        user: { _id: 2, name: 'Bot' },
+      };
+      setMessages(prevMessages => {
+        const filteredMessages =
+          typingMessageId !== null
+            ? prevMessages.filter(message => message._id !== typingMessageId)
+            : prevMessages;
+        return [...filteredMessages, errorBotMessage];
+      });
+    }
+  };
+
+  const handleGenerateEdit = async () => {
+    if (isGeneratingEdit || !isFormComplete) {
+      return;
+    }
+
+    const chatHistory = messages
+      .map(m => `${m.user._id === 1 ? 'User' : 'Bot'}: ${m.text}`)
+      .join('\n');
+    const selectedOptionsString = JSON.stringify(selectedOptions, null, 2);
+
+    // 🔥 离线模式：直接导航到 OfflineEditScreen
+    if (offlineMode && PlaybackService.hasActiveSession()) {
+      console.log('🎬 [OFFLINE] Navigating to OfflineEditScreen');
+      
+      try {
+        const editResponse = PlaybackService.getEditGenerationResponse();
+        if (!editResponse) {
+          Alert.alert('错误', '无法加载离线数据，请重新选择会话');
+          setIsGeneratingEdit(false);
+          return;
+        }
+        
+        // 直接导航到离线编辑页面
+        navigation.navigate('OfflineEditScreen', {
+          layoutConfig: editResponse.layoutResponse.layoutConfig || 
+                        editResponse.layoutResponse.layout_config,
+          generatedPrompt: messages.find(m => m.user._id === 1)?.text || '',
+          chatHistory,
+          selectedOptions,
+        });
+        
+      } catch (error) {
+        console.error('❌ Failed to navigate to OfflineEditScreen:', error);
+        Alert.alert('错误', '离线模式加载失败');
+      }
+      
+      setIsGeneratingEdit(false);
+      return;
+    }
+
+    // 在线模式：现有流程
+    const prompt = PROMPT_SUMMARIZATION_PROMPT
+      .replace('{CHAT_HISTORY}', chatHistory)
+      .replace('{SELECTED_OPTIONS}', selectedOptionsString);
+
+    setIsGeneratingEdit(true);
+    navigation.navigate('LoadingScreen', { autoNavigate: false });
+
+    try {
+      let layoutResult;
+      let layerPlanResult: any;
+      
+      // 在线模式：调用API
+      {
+        console.log('🚀 并行请求：生成编辑界面 + 分析图层计划');
+        
+        const [layoutRes, layerPlanRes] = await Promise.all([
+          fetchLayoutConfiguration(prompt, chatHistory, selectedOptions),
           
-          {/* 用户消息 */}
-          <View style={styles.messageContainer}>
-            <View style={styles.userMessage}>
-              <Text style={styles.userMessageText}>{userInput}</Text>
-            </View>
-          </View>
+          (async () => {
+            const analyzeLayerUrl = `${LIVE_SERVER_BASE_URL}/analyze-layer-plan`;
+            const analyzeLayerParams = {
+              chat_history: chatHistory,
+              selected_options: selectedOptions,
+              ui_state: {},
+            };
+            logApiRequest('analyze-layer-plan', analyzeLayerUrl, analyzeLayerParams);
+            
+            try {
+              const response = await axios.post(analyzeLayerUrl, analyzeLayerParams);
+              logApiResponse('analyze-layer-plan', response.status, response.data);
+              return response;
+            } catch (error: any) {
+              logApiError('analyze-layer-plan', error);
+              console.warn('⚠️ 图层分析失败，将使用空计划:', error.message);
+              return { data: null };
+            }
+          })()
+        ]);
+        
+        layoutResult = layoutRes;
+        layerPlanResult = layerPlanRes;
+        
+        // 记录编辑生成步骤
+        if (SessionRecorder.isRecording()) {
+          SessionRecorder.recordEditGeneration(
+            { prompt, chat_history: chatHistory, selected_options: selectedOptions },
+            {
+              text_response: layoutResult.textResponse,
+              layout_config: layoutResult.layoutConfig,
+            },
+            {
+              chat_history: chatHistory,
+              selected_options: selectedOptions,
+              ui_state: {},
+            },
+            layerPlanResult.data,
+            {}
+          );
+          SessionRecorder.updateChatHistory(chatHistory);
+        }
+      }
 
-          {/* 机器人回复 */}
-          <View style={styles.messageContainer}>
-            <View style={styles.botMessageContainer}>
-              <View style={styles.botAvatarContainer}>
-                <Image source={images.icons.chatlogo} style={styles.botAvatar} />
-              </View>
-              <View style={styles.botMessageContent}>
-                <Text style={styles.botMessageText}>{botResponse}</Text>
-                
-                {/* 选择选项区域 */}
-                <View style={styles.optionsContainer}>
-                  <Text style={styles.optionsTitle}>【画面主体人物】的性别和大致风格？</Text>
-                  
-                  <View style={styles.optionRow}>
-                    <TouchableOpacity 
-                      style={[styles.optionButton, selectedOptions.mainCharacter.includes('female') && styles.optionSelected]}
-                      onPress={() => toggleOption('mainCharacter', 'female')}
-                    >
-                      <View style={selectedOptions.mainCharacter.includes('female') ? styles.optionIconSelected : styles.optionIconEmpty} />
-                      <Text style={styles.optionText}>女性登山者，时尚活力风</Text>
-                    </TouchableOpacity>
-                  </View>
-                  
-                  <View style={styles.optionRow}>
-                    <TouchableOpacity 
-                      style={[styles.optionButton, selectedOptions.mainCharacter.includes('male') && styles.optionSelected]}
-                      onPress={() => toggleOption('mainCharacter', 'male')}
-                    >
-                      <View style={selectedOptions.mainCharacter.includes('male') ? styles.optionIconSelected : styles.optionIconEmpty} />
-                      <Text style={styles.optionText}>男性登山者，专业硬朗风</Text>
-                    </TouchableOpacity>
-                  </View>
-                  
-                  <View style={styles.optionRow}>
-                    <TouchableOpacity 
-                      style={[styles.optionButton, selectedOptions.mainCharacter.includes('couple') && styles.optionSelected, styles.fullWidth]}
-                      onPress={() => toggleOption('mainCharacter', 'couple')}
-                    >
-                      <View style={selectedOptions.mainCharacter.includes('couple') ? styles.optionIconSelected : styles.optionIconEmpty} />
-                      <Text style={styles.optionText}>情侣/两人登山，休闲运动风</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
+      console.log('✅ 并行请求完成');
+      console.log(`  - 布局配置: ${layoutResult.layoutConfig ? '成功' : '失败'}`);
+      console.log(`  - 图层计划: ${layerPlanResult.data ? `${layerPlanResult.data.estimated_layers}个图层` : '未获取'}`);
 
-                {/* 重新生成按钮 */}
-                <TouchableOpacity style={styles.regenerateButton}>
-                  <Image source={images.icons.reset} style={styles.regenerateIcon} />
-                  <Image source={images.icons.more} style={styles.regenerateIcon} />
-                </TouchableOpacity>
+      navigation.replace('EditScreen', {
+        layoutConfig: layoutResult.layoutConfig,
+        generatedPrompt: layoutResult.textResponse,
+        chatHistory,
+        selectedOptions,
+        layerPlan: layerPlanResult.data,
+        playbackMode: offlineMode && PlaybackService.hasActiveSession(),
+      });
+    } catch (error) {
+      console.error('Error generating:', error);
 
-                {/* 背景选择 */}
-                <View style={styles.colorSection}>
-                  <Text style={styles.colorTitle}>【背景山峰云海】的氛围是？</Text>
-                  <TouchableOpacity 
-                    style={[styles.colorOption, selectedOptions.background.includes('sunrise') && styles.colorSelected]}
-                    onPress={() => toggleOption('background', 'sunrise')}
-                  >
-                    <View style={selectedOptions.background.includes('sunrise') ? styles.colorIconSelected : styles.colorIconEmpty} />
-                    <Text style={styles.colorText}>日出/日落，色彩绚丽</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity 
-                    style={[styles.colorOption, selectedOptions.background.includes('cloudy') && styles.colorSelected]}
-                    onPress={() => toggleOption('background', 'cloudy')}
-                  >
-                    <View style={selectedOptions.background.includes('cloudy') ? styles.colorIconSelected : styles.colorIconEmpty} />
-                    <Text style={styles.colorText}>云雾缭绕，仙气飘渺</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity 
-                    style={[styles.colorOption, selectedOptions.background.includes('clear') && styles.colorSelected]}
-                    onPress={() => toggleOption('background', 'clear')}
-                  >
-                    <View style={selectedOptions.background.includes('clear') ? styles.colorIconSelected : styles.colorIconEmpty} />
-                    <Text style={styles.colorText}>晴空万里，视野开阔</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity 
-                    style={[styles.colorOption, selectedOptions.background.includes('snow') && styles.colorSelected]}
-                    onPress={() => toggleOption('background', 'snow')}
-                  >
-                    <View style={selectedOptions.background.includes('snow') ? styles.colorIconSelected : styles.colorIconEmpty} />
-                    <Text style={styles.colorText}>雪山覆盖，壮丽巍峨</Text>
-                  </TouchableOpacity>
-                </View>
+      const fallbackResult = buildLocalFallbackResult('生成界面失败，已使用默认布局。');
 
-                {/* 重新生成按钮 */}
-                <TouchableOpacity style={styles.regenerateButton}>
-                  <Image source={images.icons.reset} style={styles.regenerateIcon} />
-                  <Image source={images.icons.more} style={styles.regenerateIcon} />
-                </TouchableOpacity>
+      navigation.replace('EditScreen', {
+        layoutConfig: fallbackResult.layoutConfig,
+        generatedPrompt: fallbackResult.textResponse,
+        chatHistory,
+        selectedOptions,
+        layerPlan: undefined,
+        playbackMode: false,
+      });
+    } finally {
+      setIsGeneratingEdit(false);
+    }
+  };
 
-                {/* 文字风格选择 */}
-                <View style={styles.styleSection}>
-                  <Text style={styles.styleTitle}>【图片上方文字】的大致内容和风格？</Text>
-                  <TouchableOpacity 
-                    style={[styles.styleOption, selectedOptions.textStyle.includes('bold') && styles.styleSelected]}
-                    onPress={() => toggleOption('textStyle', 'bold')}
-                  >
-                    <View style={selectedOptions.textStyle.includes('bold') ? styles.styleIconSelected : styles.styleIconEmpty} />
-                    <Text style={styles.styleText}>标题醒目，突出主题</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity 
-                    style={[styles.styleOption, selectedOptions.textStyle.includes('minimal') && styles.styleSelected]}
-                    onPress={() => toggleOption('textStyle', 'minimal')}
-                  >
-                    <View style={selectedOptions.textStyle.includes('minimal') ? styles.styleIconSelected : styles.styleIconEmpty} />
-                    <Text style={styles.styleText}>简约时尚的辅助性文字</Text>
-                  </TouchableOpacity>
-                </View>
+  // 处理选择历史记录
+  const handleSelectSession = async (sessionId: string) => {
+    const { loadSession } = useSessionStore.getState();
+    const session = await loadSession(sessionId);
+    
+    if (!session) {
+      console.error('Failed to load session:', sessionId);
+      return;
+    }
+    
+    // 加载会话到 PlaybackService
+    PlaybackService.loadSession(session);
+    
+    // 启用离线模式
+    setOfflineMode(true);
+    
+    // 填充输入框
+    setInputText(session.initialPrompt);
+    
+    // 重置消息
+    setMessages([createWelcomeMessage()]);
+    setSelectedOptions({});
+    
+    console.log(`🎬 Loaded session for playback: ${session.title}`);
+  };
 
-                {/* 重新生成按钮 */}
-                <TouchableOpacity style={styles.regenerateButton}>
-                  <Image source={images.icons.reset} style={styles.regenerateIcon} />
-                  <Image source={images.icons.more} style={styles.regenerateIcon} />
-                </TouchableOpacity>
+  // 处理点击建议泡泡
+  const handleSelectSuggestion = async (prompt: string, sessionId: string) => {
+    await handleSelectSession(sessionId);
+  };
 
-                {/* 商品选择 */}
-                <View style={styles.styleSection}>
-                  <Text style={styles.styleTitle}>【商品小插图】想要展示哪些类型的商品？</Text>
-                  
-                  <View style={styles.optionRow}>
-                    <TouchableOpacity 
-                      style={[styles.optionButton, selectedOptions.products.includes('backpack') && styles.optionSelected]}
-                      onPress={() => toggleOption('products', 'backpack')}
-                    >
-                      <View style={selectedOptions.products.includes('backpack') ? styles.optionIconSelected : styles.optionIconEmpty} />
-                      <Text style={styles.optionText}>登山包</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity 
-                      style={[styles.optionButton, selectedOptions.products.includes('shoes') && styles.optionSelected]}
-                      onPress={() => toggleOption('products', 'shoes')}
-                    >
-                      <View style={selectedOptions.products.includes('shoes') ? styles.optionIconSelected : styles.optionIconEmpty} />
-                      <Text style={styles.optionText}>登山鞋</Text>
-                    </TouchableOpacity>
-                  </View>
-                  
-                  <View style={styles.optionRow}>
-                    <TouchableOpacity 
-                      style={[styles.optionButton, selectedOptions.products.includes('jacket') && styles.optionSelected]}
-                      onPress={() => toggleOption('products', 'jacket')}
-                    >
-                      <View style={selectedOptions.products.includes('jacket') ? styles.optionIconSelected : styles.optionIconEmpty} />
-                      <Text style={styles.optionText}>冲锋衣/外套</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity 
-                      style={[styles.optionButton, selectedOptions.products.includes('hat') && styles.optionSelected]}
-                      onPress={() => toggleOption('products', 'hat')}
-                    >
-                      <View style={selectedOptions.products.includes('hat') ? styles.optionIconSelected : styles.optionIconEmpty} />
-                      <Text style={styles.optionText}>帽子/头巾</Text>
-                    </TouchableOpacity>
-                  </View>
-                  
-                  <View style={styles.optionRow}>
-                    <TouchableOpacity 
-                      style={[styles.optionButton, selectedOptions.products.includes('sunglasses') && styles.optionSelected]}
-                      onPress={() => toggleOption('products', 'sunglasses')}
-                    >
-                      <View style={selectedOptions.products.includes('sunglasses') ? styles.optionIconSelected : styles.optionIconEmpty} />
-                      <Text style={styles.optionText}>墨镜</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity 
-                      style={[styles.optionButton, selectedOptions.products.includes('bottle') && styles.optionSelected]}
-                      onPress={() => toggleOption('products', 'bottle')}
-                    >
-                      <View style={selectedOptions.products.includes('bottle') ? styles.optionIconSelected : styles.optionIconEmpty} />
-                      <Text style={styles.optionText}>水壶</Text>
-                    </TouchableOpacity>
+  // 渲染聊天历史（左侧/上方）
+  const renderChatHistory = () => (
+    <View style={styles.chatPanel}>
+      <ScrollView 
+        ref={scrollViewRef}
+        style={styles.chatContainer} 
+        showsVerticalScrollIndicator={false}
+        onContentSizeChange={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
+      >
+        {messages.map((message: IMessage) => {
+            const isBot = message.user._id === 2;
+
+            if (isBot) {
+              return (
+                <View key={message._id} style={styles.messageContainer}>
+                  <View style={styles.botMessageContainer}>
+                    <View style={styles.botAvatarContainer}>
+                      <Image source={images.icons.chatlogo} style={styles.botAvatar} />
+                    </View>
+                    <View style={styles.botMessageContent}>
+                      <Text
+                        style={[
+                          styles.botMessageText,
+                          message.isTyping && styles.botTypingText,
+                        ]}
+                      >
+                        {message.text}
+                      </Text>
+                      
+                      {/* 在非平板布局时，在对话中显示表单 */}
+                      {!useTabletLayout && message.form && (
+                        <>
+                          {message.form.map((formSection, index) => (
+                            <View key={index} style={styles.optionsContainer}>
+                              <Text style={[
+                                styles.optionsTitle,
+                                isTablet && styles.optionsTitleTablet,
+                              ]}>{formSection.title}</Text>
+                              {formSection.options.map((option, optionIndex) => (
+                                <TouchableOpacity 
+                                  key={optionIndex}
+                                  style={[
+                                    styles.optionButton,
+                                    isTablet && styles.optionButtonTablet,
+                                    (selectedOptions[formSection.title] || []).includes(option) && styles.optionSelected
+                                  ]}
+                                  onPress={() => toggleOption(formSection.title, option)}
+                                >
+                                  <View style={(selectedOptions[formSection.title] || []).includes(option) ? styles.optionIconSelected : styles.optionIconEmpty} />
+                                  <Text style={[
+                                    styles.optionText,
+                                    isTablet && styles.optionTextTablet,
+                                  ]}>{option}</Text>
+                                </TouchableOpacity>
+                              ))}
+                            </View>
+                          ))}
+                        </>
+                      )}
+                    </View>
                   </View>
                 </View>
+              );
+            } else {
+              // User message
+              return (
+                <View key={message._id} style={styles.messageContainer}>
+                  <View style={styles.userMessage}>
+                    <Text style={styles.userMessageText}>{message.text}</Text>
+                  </View>
+                </View>
+              );
+            }
+          })}
+      </ScrollView>
 
-                {/* 重新生成按钮 */}
-                <TouchableOpacity style={styles.regenerateButton}>
-                  <Image source={images.icons.reset} style={styles.regenerateIcon} />
-                  <Image source={images.icons.more} style={styles.regenerateIcon} />
-                </TouchableOpacity>
+      {/* 建议泡泡 */}
+      <SessionSuggestions
+        visible={offlineMode && messages.length === 1}
+        onSelectSuggestion={handleSelectSuggestion}
+      />
 
-                {/* 生成编辑界面按钮 */}
-                <GradientButton 
-                  onPress={handleGenerateEdit}
-                  style={styles.generateButton}
-                >
-                  <Text style={styles.generateButtonText}>生成编辑界面</Text>
-                </GradientButton>
-              </View>
-            </View>
-          </View>
-
-        </ScrollView>
-
-        {/* 底部输入区域 */}
-        <View style={styles.bottomInputContainer}>
+      <View style={styles.bottomInputContainer}>
           <View style={styles.inputWrapper}>
             <TextInput
               style={styles.textInput}
@@ -262,15 +651,138 @@ const ChatScreen = ({ navigation }: any) => {
               value={inputText}
               onChangeText={setInputText}
               multiline={true}
+              onSubmitEditing={handleSend}
             />
-            <TouchableOpacity style={styles.addButton}>
-              <Image source={images.icons.add} style={styles.addButtonIcon} />
+            <TouchableOpacity style={styles.addButton} onPress={handleSend}>
+              <Image source={images.icons.send} style={styles.addButtonIcon} />
             </TouchableOpacity>
             <TouchableOpacity style={styles.voiceButton}>
               <Image source={images.icons.voice} style={styles.voiceIcon} />
             </TouchableOpacity>
           </View>
         </View>
+    </View>
+  );
+
+  // 渲染表单区域（右侧）
+  const renderFormPanel = () => {
+    // 找到最新的表单
+    const latestFormMessage = messages
+      .slice()
+      .reverse()
+      .find(m => m.user._id === 2 && Array.isArray(m.form) && m.form.length > 0);
+
+    if (!latestFormMessage || !latestFormMessage.form) {
+      return (
+        <View style={styles.formPanel}>
+          <View style={styles.formPanelEmpty}>
+            <Text style={styles.formPanelEmptyText}>等待表单生成...</Text>
+            <Text style={styles.formPanelEmptyHint}>在左侧输入您的创意想法</Text>
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.formPanel}>
+        <Text style={styles.formPanelTitle}>填写详细信息</Text>
+        <ScrollView 
+          style={styles.formScrollView}
+          contentContainerStyle={styles.formScrollContent}
+          showsVerticalScrollIndicator={false}
+        >
+          {latestFormMessage.form.map((formSection, index) => (
+            <View key={index} style={styles.optionsContainer}>
+              <Text style={[
+                styles.optionsTitle,
+                styles.optionsTitleTablet,
+              ]}>{formSection.title}</Text>
+              <View style={styles.optionsGrid}>
+                {formSection.options.map((option, optionIndex) => (
+                  <TouchableOpacity 
+                    key={optionIndex}
+                    style={[
+                      styles.optionButton,
+                      styles.optionButtonTablet,
+                      (selectedOptions[formSection.title] || []).includes(option) && styles.optionSelected
+                    ]}
+                    onPress={() => toggleOption(formSection.title, option)}
+                  >
+                    <View style={(selectedOptions[formSection.title] || []).includes(option) ? styles.optionIconSelected : styles.optionIconEmpty} />
+                    <Text style={[
+                      styles.optionText,
+                      styles.optionTextTablet,
+                    ]}>{option}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  };
+
+  return (
+    <GradientBackground style={styles.container}>
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar barStyle="dark-content" backgroundColor="#F1F0FF" />
+        
+        <View style={[
+          styles.navigationBar,
+          useTabletLayout && styles.navigationBarTablet,
+        ]}>
+          <TouchableOpacity onPress={() => setDrawerVisible(true)}>
+            <Image source={images.icons.menu} style={[
+              styles.menuIcon,
+              isTablet && styles.iconTablet,
+            ]} />
+          </TouchableOpacity>
+          <Text style={[
+            styles.navTitle,
+            isTablet && styles.navTitleTablet,
+          ]}>新对话</Text>
+          <OfflineModeToggle />
+        </View>
+
+        {/* 平板横屏：左右分栏布局 */}
+        {useTabletLayout ? (
+          <TabletSplitView
+            leftPanel={renderChatHistory()}
+            rightPanel={renderFormPanel()}
+            leftWidth={0.4}
+            gap={16}
+            style={{ flex: 1 }}
+          />
+        ) : (
+          renderChatHistory()
+        )}
+        
+        <GradientButton 
+          onPress={handleGenerateEdit}
+          style={[
+            styles.generateButton,
+            useTabletLayout && styles.generateButtonTablet,
+          ]}
+          disabled={isGenerateButtonDisabled}
+        >
+          <Text
+            style={[
+              styles.generateButtonText,
+              isGenerateButtonDisabled && styles.generateButtonTextDisabled,
+              isTablet && styles.generateButtonTextTablet,
+            ]}
+          >
+            生成编辑界面
+          </Text>
+        </GradientButton>
+
+        {/* 历史记录侧边栏 */}
+        <SessionDrawer
+          visible={drawerVisible}
+          onClose={() => setDrawerVisible(false)}
+          onSelectSession={handleSelectSession}
+        />
 
       </SafeAreaView>
     </GradientBackground>
@@ -302,11 +814,9 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: '#000',
   },
-  profileIcon: {
+  placeholderIcon: {
     width: 24,
     height: 24,
-    tintColor: '#000',
-    opacity: 0.6,
   },
   chatContainer: {
     flex: 1,
@@ -354,6 +864,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     marginBottom: 16,
+  },
+  botTypingText: {
+    color: '#6F6F6F',
+    fontStyle: 'italic',
   },
   optionsContainer: {
     marginBottom: 10,
@@ -540,12 +1054,16 @@ const styles = StyleSheet.create({
     color: '#000',
   },
   generateButton: {
-    marginTop: 8,
+    marginHorizontal: 16,
+    marginBottom: 8,
   },
   generateButtonText: {
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  generateButtonTextDisabled: {
+    color: '#F0F0F0',
   },
   bottomInputContainer: {
     paddingHorizontal: 16,
@@ -597,6 +1115,84 @@ const styles = StyleSheet.create({
   voiceIcon: {
     width: 25,
     height: 25,
+  },
+  // 🔥 平板专用样式
+  navigationBarTablet: {
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+  },
+  iconTablet: {
+    width: 28,
+    height: 28,
+  },
+  navTitleTablet: {
+    fontSize: 19,
+  },
+  chatPanel: {
+    flex: 1,
+  },
+  formPanel: {
+    flex: 1,
+    backgroundColor: '#FAFAFA',
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  formPanelTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#1A1A1F',
+    padding: 20,
+    paddingBottom: 12,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#EFEFEF',
+  },
+  formPanelEmpty: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  formPanelEmptyText: {
+    fontSize: 16,
+    color: '#B0B0B0',
+    marginBottom: 8,
+  },
+  formPanelEmptyHint: {
+    fontSize: 13,
+    color: '#D0D0D0',
+  },
+  formScrollView: {
+    flex: 1,
+  },
+  formScrollContent: {
+    padding: 20,
+  },
+  optionsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginHorizontal: -6,
+  },
+  optionsTitleTablet: {
+    fontSize: 16,
+  },
+  optionButtonTablet: {
+    height: 44,
+    paddingHorizontal: 18,
+    marginHorizontal: 6,
+    marginBottom: 12,
+    flex: 0,
+    minWidth: '45%',
+  },
+  optionTextTablet: {
+    fontSize: 15,
+  },
+  generateButtonTablet: {
+    marginHorizontal: 24,
+    marginBottom: 12,
+  },
+  generateButtonTextTablet: {
+    fontSize: 18,
   },
 });
 

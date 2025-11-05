@@ -1,518 +1,1152 @@
-import React, { useState } from 'react';
-import { 
-  View, 
-  Text, 
-  TouchableOpacity, 
-  ScrollView, 
-  StyleSheet, 
-  SafeAreaView, 
+import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  SafeAreaView,
   StatusBar,
   Image,
-  TextInput
+  Alert,
+  Modal,
 } from 'react-native';
-import Slider from '@react-native-community/slider';
+import axios from 'axios';
 import GradientBackground from '../components/GradientBackground';
 import GradientButton from '../components/GradientButton';
+import DynamicRenderer from '../components/dynamic/DynamicRenderer';
 import { images } from '../assets/images';
+import { DynamicLayoutConfig, MediaUploaderSlotState } from '../types/editLayout';
+import { usePreviewStore } from '../store/usePreviewStore';
+import { LayerGenerationPlan } from '../utils/layerGeneration';
+import { LIVE_SERVER_BASE_URL } from '../config/api';
+import { MaterialData } from '../types/material';
+import MaterialCard from '../components/material/MaterialCard';
+import { 
+  injectLayerPlanToLayout, 
+  createMaterialFromSlot 
+} from '../utils/materialIntegration';
+import { logApiRequest, logApiResponse, logApiError } from '../utils/apiLogger';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import TabletSplitView from '../components/tablet/TabletSplitView';
+import EditPreviewPanel from '../components/tablet/EditPreviewPanel';
+import { getResponsiveSpacing, getResponsiveFontSize } from '../utils/layoutHelpers';
+import PlaybackService from '../services/PlaybackService';
+import SessionRecorder from '../utils/sessionRecorder';
 
-const EditScreen = ({ navigation }: any) => {
-  const [selectedColorScheme, setSelectedColorScheme] = useState(0);
-  const [activeCards, setActiveCards] = useState({
-    subject: true,
-    element: true,
-    reference: true
-  });
-  const [styleValues, setStyleValues] = useState({
-    realism: 6,
-    cinematic: 4,
-    futuristic: 4
-  });
-  const [textConfig, setTextConfig] = useState({
-    text: '',
-    selectedOptions: ['custom']
-  });
-  const [selectedRatio, setSelectedRatio] = useState('3:4');
+interface EditScreenRouteParams {
+  layoutConfig?: DynamicLayoutConfig;
+  generatedPrompt?: string;
+  chatHistory?: string;
+  selectedOptions?: Record<string, string[]>;
+  layerPlan?: LayerGenerationPlan;
+  playbackMode?: boolean;
+}
 
-  // 配色方案数据
-  const colorSchemes = [
-    { id: 0, name: '美拉德色系', colors: ['#F4E4BC', '#E8A87C', '#C27D3A', '#8B4513'] },
-    { id: 1, name: '清新色系', colors: ['#7DD3C0', '#52C4A0', '#A8E6CF', '#88B8A3'] },
-    { id: 2, name: '温暖色系', colors: ['#F7DC6F', '#F4D03F', '#F8C471', '#F1948A'] },
-    { id: 3, name: '夏日清凉感', colors: ['#8E7CC3', '#9B8EC9', '#AEB6D4', '#D6E5F0'] },
-  ];
+const EditScreen = ({ navigation, route }: any) => {
+  const params: EditScreenRouteParams = route?.params ?? {};
+  
+  // 检测平板横屏模式
+  const { useTabletLayout, isTablet } = useResponsiveLayout();
+  
+  // 回放模式
+  const playbackMode = params.playbackMode ?? false;
 
+  const layoutConfigParam = params.layoutConfig;
+  
+  // 注入图层计划到 layoutConfig
+  const layoutConfig = useMemo<DynamicLayoutConfig>(() => {
+    if (!layoutConfigParam) {
+      throw new Error('Missing layoutConfig parameter');
+    }
+    
+    // 如果有图层计划，注入到 media-uploader 组件中
+    if (params.layerPlan) {
+      return injectLayerPlanToLayout(layoutConfigParam, params.layerPlan);
+    }
+    
+    return layoutConfigParam;
+  }, [layoutConfigParam, params.layerPlan]);
 
-  // 文字配置选项数据
-  const textOptions = [
-    { id: 'handwriting', label: '手写体', category: 'font' },
-    { id: 'bold', label: '黑体', category: 'font' },
-    { id: 'custom', label: '自定义', category: 'font' },
-    { id: 'lowercase', label: '文字置于左下角', category: 'position' },
-    { id: 'center', label: '居中', category: 'position' },
-    { id: 'bubble', label: '悬浮气泡', category: 'style' }
-  ];
+  const generatedPrompt =
+    params.generatedPrompt ??
+    layoutConfig.meta?.sourcePrompt ??
+    '';
 
-  // 尺寸比例数据
-  const ratios = [
-    { id: '1:1', label: '1:1', width: 40, height: 40 },
-    { id: '3:4', label: '3:4', width: 32, height: 42 },
-    { id: '1:2', label: '1:2', width: 24, height: 48 },
-    { id: '4:3', label: '4:3', width: 42, height: 32 },
-    { id: '2:1', label: '2:1', width: 48, height: 24 }
-  ];
+  const chatHistory = params.chatHistory;
+  const selectedOptionsFromChat = useMemo(
+    () => params.selectedOptions ?? {},
+    [params.selectedOptions],
+  );
 
+  const setLayoutConfigInStore = usePreviewStore(state => state.setLayoutConfig);
+  const syncUiStateWithStore = usePreviewStore(state => state.syncUiState);
+  const setGenerationContextInStore = usePreviewStore(state => state.setGenerationContext);
 
-  const toggleCard = (cardType: 'subject' | 'element' | 'reference') => {
-    setActiveCards(prev => ({
-      ...prev,
-      [cardType]: !prev[cardType]
-    }));
-  };
+  const [showPrompt, setShowPrompt] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [componentState, setComponentState] = useState<Record<string, any>>(
+    () => initializeState(layoutConfig),
+  );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const hasSyncedUiToStoreRef = useRef(false);
+  
+  // 🔥 素材详情弹窗状态
+  const [materialDetailVisible, setMaterialDetailVisible] = useState(false);
+  const [selectedMaterial, setSelectedMaterial] = useState<MaterialData | null>(null);
+  const [generatingMaterialIds, setGeneratingMaterialIds] = useState<Set<string>>(new Set());
+  
 
-  const handleSliderChange = (key: 'realism' | 'cinematic' | 'futuristic', value: number) => {
-    setStyleValues(prev => ({
-      ...prev,
-      [key]: Math.round(value)
-    }));
-  };
+  useEffect(() => {
+    setComponentState(initializeState(layoutConfig));
+  }, [layoutConfig]);
 
-  const handleTextOptionToggle = (optionId: string, category: string) => {
-    setTextConfig(prev => {
-      let newSelectedOptions;
+  useEffect(() => {
+    setLayoutConfigInStore(layoutConfig);
+  }, [layoutConfig, setLayoutConfigInStore]);
+
+  useEffect(() => {
+    if (!layoutConfig) {
+      return;
+    }
+    const source = hasSyncedUiToStoreRef.current ? 'form' : 'initial';
+    syncUiStateWithStore(componentState, { source });
+    if (!hasSyncedUiToStoreRef.current) {
+      hasSyncedUiToStoreRef.current = true;
+    }
+  }, [componentState, layoutConfig, syncUiStateWithStore]);
+
+  const handleComponentChange = useCallback((componentId: string, value: any) => {
+    setComponentState(prev => {
+      const updated = {
+        ...prev,
+        [componentId]: value,
+      };
       
-      // 如果是字体类别，只能选择一个
-      if (category === 'font') {
-        const filtered = prev.selectedOptions.filter(id => {
-          const option = textOptions.find(opt => opt.id === id);
-          return option && option.category !== 'font';
-        });
-        newSelectedOptions = [...filtered, optionId];
-      } else {
-        // 其他类别可以多选
-        if (prev.selectedOptions.includes(optionId)) {
-          newSelectedOptions = prev.selectedOptions.filter(id => id !== optionId);
-        } else {
-          newSelectedOptions = [...prev.selectedOptions, optionId];
+      // 在正常模式下记录UI状态
+      if (!playbackMode && SessionRecorder.isRecording()) {
+        SessionRecorder.updateEditUiState(updated);
+      }
+      
+      return updated;
+    });
+  }, [playbackMode]);
+  
+  // ============================================================================
+  // 🔥 素材详情弹窗功能
+  // ============================================================================
+  
+  /**
+   * 打开素材详情弹窗
+   */
+  const handleOpenMaterialDetail = useCallback((slotId: string, componentId: string) => {
+    console.log(`🔍 打开素材详情: ${slotId}`);
+    
+    // 从 componentState 中获取该 media-uploader 的状态
+    const uploaderState = componentState[componentId];
+    if (!Array.isArray(uploaderState)) {
+      console.warn('⚠️ 无法获取素材状态');
+      return;
+    }
+    
+    // 查找对应的 slot
+    const slotState = uploaderState.find(s => s.id === slotId);
+    
+    // 查找 slot 的元数据（从 layoutConfig）
+    let slotMetadata: any = null;
+    for (const section of layoutConfig.sections) {
+      for (const component of section.components) {
+        if (component.id === componentId && component.type === 'media-uploader') {
+          const mediaUploader = component as any;
+          const slot = mediaUploader.slots?.find((s: any) => s.id === slotId);
+          if (slot) {
+            slotMetadata = slot.metadata || {};
+            break;
+          }
         }
       }
+    }
+    
+    // 创建 MaterialData
+    const material = createMaterialFromSlot(slotId, slotState, slotMetadata);
+    
+    setSelectedMaterial(material);
+    setMaterialDetailVisible(true);
+  }, [componentState, layoutConfig]);
+  
+  /**
+   * 关闭素材详情弹窗
+   */
+  const handleCloseMaterialDetail = useCallback(() => {
+    setMaterialDetailVisible(false);
+    setSelectedMaterial(null);
+  }, []);
+  
+  /**
+   * 更新 media-uploader 中的 slot
+   */
+  const updateSlotInUploader = useCallback((
+    componentId: string, 
+    slotId: string, 
+    updater: (slot: any) => any
+  ) => {
+    setComponentState(prev => {
+      const uploaderState = prev[componentId];
+      if (!Array.isArray(uploaderState)) {
+        return prev;
+      }
+      
+      const newUploaderState = uploaderState.map(slot =>
+        slot.id === slotId ? updater(slot) : slot
+      );
       
       return {
         ...prev,
-        selectedOptions: newSelectedOptions
+        [componentId]: newUploaderState
       };
     });
+  }, []);
+  
+  /**
+   * AI生成单个素材（从弹窗中调用）
+   */
+  const handleGenerateSingleMaterial = useCallback(async (material: MaterialData, componentId: string) => {
+    // 🔥 回放模式保护
+    if (playbackMode) {
+      Alert.alert('回放模式', '回放模式下不支持重新生成素材');
+      return;
+    }
+    
+    if (!material || !material.prompt) {
+      Alert.alert('无法生成', '缺少提示词信息');
+      return;
+    }
+    
+    console.log(`\n✨ 开始生成素材: ${material.layerName}`);
+    console.log(`   提示词: ${material.prompt.substring(0, 80)}...`);
+    
+    setGeneratingMaterialIds(prev => new Set(prev).add(material.id));
+    
+    try {
+      // 根据图层类型确定生成尺寸
+      const imageSize = material.layerType === 'background' 
+        ? '768x1024'  // 背景层全尺寸
+        : '512x512';   // 主体层小尺寸
+      
+      console.log(`   生成尺寸: ${imageSize}`);
+      
+      const generateImageUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
+      const generateImageParams = {
+        prompt: material.prompt,
+        image_size: imageSize,
+      };
+      logApiRequest('generate-image (material)', generateImageUrl, generateImageParams);
+      
+      const response = await axios.post(generateImageUrl, generateImageParams, {
+        timeout: 120000,  // 120秒超时
+      });
+      
+      logApiResponse('generate-image (material)', response.status, response.data);
+      let imageBase64 = response.data.image_base64;
+      const imageUri = imageBase64.startsWith('data:')
+        ? imageBase64
+        : `data:image/png;base64,${imageBase64}`;
+      
+      console.log(`✅ 素材生成成功: ${material.layerName}`);
+      
+      // 更新 media-uploader 的 slot
+      updateSlotInUploader(componentId, material.id, (slot: any) => ({
+        ...slot,
+        uri: imageUri,
+        custom: false,
+        metadata: {
+          ...slot.metadata,
+          generatedAt: Date.now(),
+          originalUri: imageUri,
+        }
+      }));
+      
+      // 更新弹窗中的素材数据
+      if (selectedMaterial?.id === material.id) {
+        setSelectedMaterial(prev => prev ? {
+          ...prev,
+          source: 'generated',
+          uri: imageUri,
+          generationStatus: 'completed',
+        } : null);
+      }
+      
+      Alert.alert('生成成功', `${material.layerName} 已生成`);
+      
+    } catch (error: any) {
+      console.error(`❌ 素材生成失败: ${material.layerName}`, error);
+      
+      // 记录API错误
+      if (axios.isAxiosError(error)) {
+        logApiError('generate-image (material)', error);
+      }
+      
+      const errorMessage = axios.isAxiosError(error)
+        ? error.response?.data?.error || error.message
+        : '生成失败';
+      
+      Alert.alert('生成失败', errorMessage);
+      
+    } finally {
+      setGeneratingMaterialIds(prev => {
+        const next = new Set(prev);
+        next.delete(material.id);
+        return next;
+      });
+    }
+  }, [updateSlotInUploader, selectedMaterial]);
+  
+  /**
+   * 上传素材（从弹窗中调用）
+   */
+  const handleUploadMaterial = useCallback(async (material: MaterialData, componentId: string) => {
+    console.log(`📤 上传素材: ${material.id}`);
+    
+    try {
+      const { pickImageFromLibrary } = await import('../utils/imagePicker');
+      
+      const image = await pickImageFromLibrary({
+        mediaType: 'photo',
+        includeBase64: false,
+        quality: 0.9,
+        maxWidth: 2048,
+        maxHeight: 2048,
+      });
+      
+      if (!image?.uri) {
+        console.log('用户取消了图片选择');
+        return;
+      }
+      
+      console.log(`✅ 图片已选择: ${image.fileName}, ${image.width}x${image.height}`);
+      
+      // 更新 media-uploader 的 slot
+      updateSlotInUploader(componentId, material.id, (slot: any) => ({
+        ...slot,
+        uri: image.uri,
+        custom: true,  // 标记为用户上传
+        metadata: {
+          ...slot.metadata,
+          width: image.width,
+          height: image.height,
+          fileSize: image.fileSize,
+          fileName: image.fileName,
+          uploadedAt: Date.now(),
+        }
+      }));
+      
+      // 更新弹窗中的素材数据
+      if (selectedMaterial?.id === material.id) {
+        setSelectedMaterial(prev => prev ? {
+          ...prev,
+          source: 'uploaded',
+          uri: image.uri,
+          generationStatus: 'completed',
+        } : null);
+      }
+      
+      Alert.alert('上传成功', `素材已更新`);
+      
+    } catch (error) {
+      console.error('上传素材失败:', error);
+      Alert.alert('上传失败', '请重试');
+    }
+  }, [updateSlotInUploader, selectedMaterial]);
+  
+  /**
+   * 移除背景（抠图）
+   */
+  const handleRemoveBackground = useCallback(async (material: MaterialData, componentId: string) => {
+    // 🔥 回放模式保护
+    if (playbackMode) {
+      Alert.alert('回放模式', '回放模式下不支持移除背景操作');
+      return;
+    }
+    
+    if (!material || !material.uri) {
+      Alert.alert('无法抠图', '该素材尚未生成');
+      return;
+    }
+    
+    if (material.hasTransparentBg) {
+      Alert.alert('提示', '该素材已经抠图过了');
+      return;
+    }
+    
+    console.log(`\n🎨 开始抠图: ${material.layerName}`);
+    
+    setGeneratingMaterialIds(prev => new Set(prev).add(material.id));
+    
+    try {
+      // 提取 base64 数据
+      const base64Data = material.uri.includes(',')
+        ? material.uri.split(',')[1]
+        : material.uri;
+      
+      console.log(`   调用抠图接口...`);
+      
+      const removeBgUrl = `${LIVE_SERVER_BASE_URL}/remove-background`;
+      const removeBgParams = { image_base64: base64Data };
+      logApiRequest('remove-background (material)', removeBgUrl, removeBgParams);
+      
+      const response = await axios.post(removeBgUrl, removeBgParams, {
+        timeout: 60000,  // 60秒超时
+      });
+      
+      logApiResponse('remove-background (material)', response.status, response.data);
+      const transparentBase64 = response.data.image_base64;
+      const transparentUri = transparentBase64.startsWith('data:')
+        ? transparentBase64
+        : `data:image/png;base64,${transparentBase64}`;
+      
+      console.log(`✅ 抠图完成: ${material.layerName}`);
+      
+      // 更新 media-uploader 的 slot
+      updateSlotInUploader(componentId, material.id, (slot: any) => ({
+        ...slot,
+        uri: transparentUri,
+        metadata: {
+          ...slot.metadata,
+          hasTransparentBg: true,
+          originalUri: slot.metadata?.originalUri || material.uri,
+        }
+      }));
+      
+      // 更新弹窗中的素材数据
+      if (selectedMaterial?.id === material.id) {
+        setSelectedMaterial(prev => prev ? {
+          ...prev,
+          uri: transparentUri,
+          hasTransparentBg: true,
+        } : null);
+      }
+      
+      Alert.alert('成功', '背景已移除');
+      
+    } catch (error: any) {
+      console.error(`❌ 抠图失败: ${material.layerName}`, error);
+      
+      // 记录API错误
+      if (axios.isAxiosError(error)) {
+        logApiError('remove-background (material)', error);
+      }
+      
+      const errorMessage = axios.isAxiosError(error)
+        ? error.response?.data?.error || error.message
+        : '抠图失败';
+      
+      Alert.alert('抠图失败', errorMessage);
+      
+    } finally {
+      setGeneratingMaterialIds(prev => {
+        const next = new Set(prev);
+        next.delete(material.id);
+        return next;
+      });
+    }
+  }, [updateSlotInUploader, selectedMaterial]);
+  
+  /**
+   * 切换素材启用状态
+   */
+  const handleToggleMaterialEnabled = useCallback((material: MaterialData, componentId: string) => {
+    updateSlotInUploader(componentId, material.id, (slot: any) => ({
+      ...slot,
+      enabled: !slot.enabled
+    }));
+    
+    // 更新弹窗中的素材数据
+    if (selectedMaterial?.id === material.id) {
+      setSelectedMaterial(prev => prev ? {
+        ...prev,
+        enabled: !prev.enabled
+      } : null);
+    }
+  }, [updateSlotInUploader, selectedMaterial]);
+  
+  /**
+   * 一键生成所有素材
+   */
+  const handleGenerateAllMaterials = useCallback(async (componentId: string) => {
+    // 🔥 回放模式保护
+    if (playbackMode) {
+      Alert.alert('回放模式', '回放模式下不支持批量生成素材');
+      return;
+    }
+    
+    console.log(`\n🚀 一键生成所有素材: ${componentId}`);
+    
+    // 从 componentState 获取素材列表
+    const uploaderState = componentState[componentId];
+    if (!Array.isArray(uploaderState)) {
+      Alert.alert('错误', '无法获取素材列表');
+      return;
+    }
+    
+    // 查找所有待生成的素材（没有uri也没有imageSource的）
+    const pendingSlots = uploaderState.filter(slot => !slot.uri && !slot.imageSource && slot.metadata?.prompt);
+    
+    if (pendingSlots.length === 0) {
+      Alert.alert('提示', '所有素材已生成完成');
+      return;
+    }
+    
+    console.log(`   待生成素材: ${pendingSlots.length} 个`);
+    pendingSlots.forEach((slot, i) => {
+      console.log(`   - [${i + 1}] ${slot.label}`);
+    });
+    
+    // 显示确认对话框
+    Alert.alert(
+      '批量生成',
+      `将并行生成 ${pendingSlots.length} 个素材，预计耗时 ${pendingSlots.length * 12} 秒`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '开始生成',
+          onPress: async () => {
+            try {
+              // 并行生成所有素材
+              const generatePromises = pendingSlots.map(async (slot) => {
+                const slotId = slot.id;
+                const prompt = slot.metadata?.prompt;
+                const layerType = slot.metadata?.layerType || 'subject';
+                
+                if (!prompt) return;
+                
+                setGeneratingMaterialIds(prev => new Set(prev).add(slotId));
+                
+                try {
+                  const imageSize = layerType === 'background' ? '768x1024' : '512x512';
+                  
+                  console.log(`   ✨ 生成 ${slot.label}...`);
+                  
+                  const batchGenerateUrl = `${LIVE_SERVER_BASE_URL}/generate-image`;
+                  const batchGenerateParams = {
+                    prompt: prompt,
+                    image_size: imageSize,
+                  };
+                  logApiRequest('generate-image (batch)', batchGenerateUrl, batchGenerateParams);
+                  
+                  const response = await axios.post(batchGenerateUrl, batchGenerateParams, {
+                    timeout: 120000,
+                  });
+                  
+                  logApiResponse('generate-image (batch)', response.status, response.data);
+                  let imageBase64 = response.data.image_base64;
+                  const imageUri = imageBase64.startsWith('data:')
+                    ? imageBase64
+                    : `data:image/png;base64,${imageBase64}`;
+                  
+                  // 更新 slot
+                  updateSlotInUploader(componentId, slotId, (s: any) => ({
+                    ...s,
+                    uri: imageUri,
+                    custom: false,
+                    metadata: {
+                      ...s.metadata,
+                      generatedAt: Date.now(),
+                      originalUri: imageUri,
+                    }
+                  }));
+                  
+                  console.log(`   ✅ ${slot.label} 生成完成`);
+                  
+                } catch (error: any) {
+                  console.error(`   ❌ ${slot.label} 生成失败:`, error);
+                  
+                  // 记录API错误
+                  if (axios.isAxiosError(error)) {
+                    logApiError('generate-image (batch)', error);
+                  }
+                } finally {
+                  setGeneratingMaterialIds(prev => {
+                    const next = new Set(prev);
+                    next.delete(slotId);
+                    return next;
+                  });
+                }
+              });
+              
+              await Promise.all(generatePromises);
+              
+              console.log('✅ 批量生成完成');
+              Alert.alert('完成', '所有素材已生成');
+              
+            } catch (error) {
+              console.error('批量生成失败:', error);
+            }
+          }
+        }
+      ]
+    );
+  }, [componentState, updateSlotInUploader]);
+
+  const compilePayload = useCallback(
+    () => ({
+      mode: 'live',
+      generatedPrompt,
+      uiState: componentState,
+      layoutMeta: layoutConfig.meta,
+      selectedOptionsFromChat,
+      chatHistory,
+    }),
+    [generatedPrompt, componentState, layoutConfig, selectedOptionsFromChat, chatHistory],
+  );
+
+  const buildStableDiffusionPrompt = useCallback(() => {
+    const payload = compilePayload();
+    const sectionsSummary = layoutConfig.sections
+      .map(section => {
+        const title = section.title || section.id;
+        const components = section.components
+          .map(component => {
+            const label = component.title || component.id;
+            return `${label} [${component.type}]`;
+          })
+          .join('; ');
+        return `- ${title}: ${components || 'No components defined'}`;
+      })
+      .join('\n');
+
+    const metaSummary = layoutConfig.meta?.summary ?? 'N/A';
+    const promptSeed = layoutConfig.meta?.promptSeed ?? 'N/A';
+
+    const lines = [
+      'You are an expert prompt engineer for Stable Diffusion (SDXL). Create a polished prompt ready for SDXL inference.',
+      'Deliver both a positive prompt and a negative prompt.',
+      'Incorporate every relevant detail from the context below. Keep the tone production-ready and avoid redundant phrasing.',
+      '',
+      `Base prompt from conversation: ${payload.generatedPrompt || 'N/A'}`,
+      `Layout summary: ${metaSummary}`,
+      `Prompt seed hint: ${promptSeed}`,
+      '',
+      'Chat form selections (JSON):',
+      JSON.stringify(payload.selectedOptionsFromChat ?? {}, null, 2),
+      '',
+      'Current editing state (JSON):',
+      JSON.stringify(payload.uiState ?? {}, null, 2),
+      '',
+      'Editing layout sections and their components:',
+      sectionsSummary,
+    ];
+
+    if (payload.chatHistory) {
+      lines.push('', 'Conversation reference:', payload.chatHistory);
+    }
+
+    lines.push(
+      '',
+      'Output strictly in the following format:',
+      'Positive Prompt: <your SDXL positive prompt here>',
+      'Negative Prompt: <your SDXL negative prompt here>',
+      '',
+      'Ensure the prompts are in English and highlight the most important creative requirements. Avoid placeholders or meta commentary.'
+    );
+
+    return lines.join('\n');
+  }, [compilePayload, layoutConfig]);
+
+
+  const handleGenerate = async () => {
+    const payload = compilePayload();
+    setGenerationContextInStore(payload);
+
+    setIsSubmitting(true);
+
+    try {
+      console.log('\n📦 开始生成预览');
+      
+      // 🎬 离线模式：直接跳转到离线预览页面
+      if (playbackMode) {
+        console.log('🎬 [OFFLINE MODE] Navigating to OfflinePreviewScreen');
+        
+        // 等待一下，模拟加载过程
+        await new Promise(resolve => setTimeout(resolve, 500));
+        
+        // 直接跳转到离线预览页面
+        navigation.navigate('OfflinePreviewScreen', {
+          previewImageKey: 'campingBackground', // 使用预设背景图
+        });
+        
+        setIsSubmitting(false);
+        return;
+      }
+      
+      // 🔥 在线模式 - 新流程：收集素材数据
+      if (params.layerPlan) {
+        console.log('🎨 使用新的素材组装流程');
+        
+        // 从 componentState 中提取素材数据
+        const componentId = findMediaUploaderComponentId();
+        if (!componentId) {
+          throw new Error('未找到素材库组件');
+        }
+        
+        const uploaderState = componentState[componentId];
+        if (!Array.isArray(uploaderState)) {
+          throw new Error('无法获取素材数据');
+        }
+        
+        console.log(`   素材数量: ${uploaderState.length}`);
+        uploaderState.forEach((slot, i) => {
+          console.log(`   - [${i + 1}] ${slot.label}: ${(slot.imageSource || slot.uri) ? '已准备' : '待处理'}`);
+        });
+        
+        // 提取素材收集数据
+        const { materialToCollectionData } = await import('../types/material');
+        const { extractMaterialsFromUploader } = await import('../utils/materialIntegration');
+        
+        const materials = extractMaterialsFromUploader(uploaderState);
+        const materialsCollectionData = materials.map(m => materialToCollectionData(m));
+        
+        console.log(`✅ 素材数据收集完成，共 ${materialsCollectionData.length} 个`);
+        
+        // 导航到 LoadingScreen，传递素材数据
+        navigation.navigate('LoadingScreen', {
+          autoNavigate: false,
+          statusText: '正在生成背景图...',
+          compositionMode: true,
+          layerPlan: params.layerPlan,
+          materialsData: materialsCollectionData,
+          originalPayload: payload,
+          playbackMode: false, // 在线模式明确设置为 false
+        });
+        
+      } else {
+        // 🔴 在线模式 - 旧流程：重新分析图层（兼容没有图层计划的情况）
+        console.log('⚠️ 没有图层计划，使用旧流程');
+        
+        const analysisPayload = {
+          chat_history: chatHistory || '',
+          selected_options: selectedOptionsFromChat,
+          ui_state: payload.uiState || {},
+        };
+
+        console.log('📊 正在请求图层分析...');
+
+        const analyzeLayerUrl = `${LIVE_SERVER_BASE_URL}/analyze-layer-plan`;
+        logApiRequest('analyze-layer-plan', analyzeLayerUrl, analysisPayload);
+        
+        const response = await axios.post<LayerGenerationPlan>(
+          analyzeLayerUrl,
+          analysisPayload,
+          {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: 60000,
+          }
+        );
+        
+        logApiResponse('analyze-layer-plan', response.status, response.data);
+        const layerPlan = response.data;
+
+        console.log('✅ 图层分析完成');
+        console.log(`预计生成 ${layerPlan.estimated_layers} 个图层`);
+
+        navigation.navigate('LoadingScreen', {
+          autoNavigate: false,
+          statusText: '正在分析图层计划...',
+          layerPlan: layerPlan,
+          originalPayload: payload,
+          playbackMode: false, // 在线模式明确设置为 false
+        });
+      }
+
+    } catch (error: any) {
+      console.error('❌ 生成失败:', error);
+      
+      // 记录API错误
+      if (axios.isAxiosError(error)) {
+        logApiError('analyze-layer-plan/generate', error);
+      }
+      
+      let errorMessage = '生成失败，请稍后重试。';
+      
+      if (axios.isAxiosError(error)) {
+        if (error.code === 'ECONNABORTED') {
+          errorMessage = '请求超时，请检查网络连接后重试。';
+        } else if (error.response) {
+          errorMessage = `服务器错误 (${error.response.status}): ${
+            error.response.data?.error || error.response.statusText
+          }`;
+        } else if (error.request) {
+          errorMessage = '无法连接到服务器，请检查网络或服务器状态。';
+        }
+      } else if (error instanceof Error) {
+        errorMessage = error.message;
+      }
+      
+      Alert.alert('生成失败', errorMessage);
+      
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleGenerate = () => {
-    // 生成逻辑
-    console.log('生成图片');
-    navigation.navigate('LoadingScreen', { destination: 'PreviewScreen', duration: 3000 });
-  };
+  // 渲染编辑区域内容（左侧/上方）
+  const renderEditContent = () => (
+    <ScrollView
+      style={styles.scrollView}
+      contentContainerStyle={[
+        styles.scrollContent,
+        useTabletLayout && styles.scrollContentTablet,
+      ]}
+      showsVerticalScrollIndicator={false}
+    >
+          <View style={styles.summaryCard}>
+            <View style={styles.summaryHeader}>
+              <Text style={styles.summaryTitle}>生成目标概要</Text>
+              <TouchableOpacity
+                onPress={() => setShowPrompt(prev => !prev)}
+                style={styles.summaryAction}
+              >
+                <Text style={styles.summaryActionText}>
+                  {showPrompt ? '收起提示词' : '查看提示词'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            {layoutConfig.meta?.summary ? (
+              <Text style={styles.summaryDescription}>{layoutConfig.meta.summary}</Text>
+            ) : null}
+
+            {Object.keys(selectedOptionsFromChat).length > 0 ? (
+              <View style={styles.selectedOptionsSection}>
+                {Object.entries(selectedOptionsFromChat).map(([category, values]) => (
+                  <View key={category} style={styles.selectedOptionBlock}>
+                    <Text style={styles.selectedOptionTitle}>{category}</Text>
+                    <View style={styles.selectedOptionTags}>
+                      {values.map((value, index) => (
+                        <View key={`${category}-${index}`} style={styles.selectedOptionTag}>
+                          <Text style={styles.selectedOptionTagText}>{value}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {showPrompt && (
+              <View style={styles.promptContainer}>
+                <Text style={styles.promptLabel}>当前提示词</Text>
+                <Text style={styles.promptContent}>
+                  {generatedPrompt || '尚未生成提示词，等待上一步流程完成。'}
+                </Text>
+              </View>
+            )}
+
+            {chatHistory ? (
+              <View style={styles.chatHistoryContainer}>
+                <TouchableOpacity
+                  onPress={() => setShowHistory(prev => !prev)}
+                  style={styles.summaryAction}
+                >
+                  <Text style={styles.summaryActionText}>
+                    {showHistory ? '收起对话记录' : '查看对话记录'}
+                  </Text>
+                </TouchableOpacity>
+                {showHistory ? (
+                  <View style={styles.chatHistoryBox}>
+                    <Text style={styles.chatHistoryText}>{chatHistory}</Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+
+          <DynamicRenderer
+            config={layoutConfig}
+            state={componentState}
+            onStateChange={handleComponentChange}
+            onSlotClick={params.layerPlan ? handleOpenMaterialDetail : undefined}
+            onGenerateAll={params.layerPlan ? handleGenerateAllMaterials : undefined}
+            generatingMaterialIds={generatingMaterialIds}  // 🔥 传递生成状态
+          />
+        </ScrollView>
+  );
+
+  // 渲染预览区域内容（右侧）
+  const renderPreviewPanel = () => (
+    <EditPreviewPanel
+      currentState={componentState}
+      onReset={() => setComponentState(initializeState(layoutConfig))}
+    />
+  );
 
   return (
     <GradientBackground style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
         <StatusBar barStyle="dark-content" backgroundColor="#F1F0FF" />
-        
-        {/* 导航栏 */}
-        <View style={styles.navigationBar}>
+
+        <View style={[
+          styles.navigationBar,
+          useTabletLayout && styles.navigationBarTablet,
+        ]}>
           <TouchableOpacity onPress={() => navigation.goBack()}>
-            <Image source={images.icons.back} style={styles.backIcon} />
+            <Image source={images.icons.back} style={[
+              styles.backIcon,
+              isTablet && styles.iconTablet,
+            ]} />
           </TouchableOpacity>
-          <Text style={styles.navTitle}>编辑页面</Text>
+          <View style={styles.navTitleWrapper}>
+            <Text style={[
+              styles.navTitle,
+              isTablet && styles.navTitleTablet,
+            ]}>编辑页面</Text>
+          </View>
           <TouchableOpacity>
-            <Image source={images.icons.profile} style={styles.profileIcon} />
+            <Image source={images.icons.profile} style={[
+              styles.profileIcon,
+              isTablet && styles.iconTablet,
+            ]} />
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        {/* 参考图区域 */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>参考图</Text>
-          <View style={styles.referenceImageContainer}>
-            <TouchableOpacity style={styles.uploadButton}>
-              <Image source={images.icons.upload} style={styles.uploadIcon} />
-              <Text style={styles.uploadText}>上传参考图</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        {/* 平板横屏：左右分栏布局 */}
+        {useTabletLayout ? (
+          <TabletSplitView
+            leftPanel={renderEditContent()}
+            rightPanel={renderPreviewPanel()}
+            leftWidth={0.55}
+            gap={16}
+            style={{ flex: 1 }}
+          />
+        ) : (
+          renderEditContent()
+        )}
 
-        {/* 构成元素 */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderWithIcon}>
-            <Text style={styles.sectionTitle}>构成元素</Text>
-            <TouchableOpacity style={styles.sectionResetButton}>
-              <Image source={images.icons.reset2} style={styles.resetIcon} />
-            </TouchableOpacity>
-          </View>
-          
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.compositionScrollView}>
-            <View style={styles.compositionContainer}>
-              {/* 主体卡片 */}
-              <View style={[styles.compositionCard, { backgroundColor: activeCards.subject ? '#F3F1FF' : '#F8F9FA' }, !activeCards.subject && styles.compositionCardInactive]}>
-                <View style={styles.compositionHeader}>
-                  <TouchableOpacity 
-                    style={[styles.toggleSwitch, activeCards.subject && styles.toggleActive]}
-                    onPress={() => toggleCard('subject')}
-                  >
-                    <View style={[styles.toggleCircle, activeCards.subject && styles.toggleCircleActive]} />
-                    <View style={[styles.toggleDot, activeCards.subject && styles.toggleDotActive]} />
-                  </TouchableOpacity>
-                  <Text style={styles.compositionTitle}>主体</Text>
-                </View>
-                <View style={styles.compositionImageContainer}>
-                  <Image 
-                    source={images.icons.model} 
-                    style={styles.compositionImage}
-                    resizeMode="contain"
-                  />
-                </View>
-                <View style={styles.compositionActions}>
-                  <TouchableOpacity style={styles.compositionActionButton}>
-                    <Image source={images.icons.parameter} style={styles.compositionActionIcon} />
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.compositionActionButton}>
-                    <Image source={images.icons.delete} style={styles.compositionActionIcon} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* 元素卡片 */}
-              <View style={[styles.compositionCard, { backgroundColor: activeCards.element ? '#F0F8F0' : '#F8F9FA' }, !activeCards.element && styles.compositionCardInactive]}>
-                <View style={styles.compositionHeader}>
-                  <TouchableOpacity 
-                    style={[styles.toggleSwitch, activeCards.element && styles.toggleActive]}
-                    onPress={() => toggleCard('element')}
-                  >
-                    <View style={[styles.toggleCircle, activeCards.element && styles.toggleCircleActive]} />
-                    <View style={[styles.toggleDot, activeCards.element && styles.toggleDotActive]} />
-                  </TouchableOpacity>
-                  <Text style={styles.compositionTitle}>元素</Text>
-                </View>
-                <View style={styles.compositionImageContainer}>
-                  <Image 
-                    source={images.icons.bag} 
-                    style={styles.compositionImage}
-                    resizeMode="contain"
-                  />
-                </View>
-                <View style={styles.compositionActions}>
-                  <TouchableOpacity style={styles.compositionActionButton}>
-                    <Image source={images.icons.parameter} style={styles.compositionActionIcon} />
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.compositionActionButton}>
-                    <Image source={images.icons.delete} style={styles.compositionActionIcon} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* 参考卡片 */}
-              <View style={[styles.compositionCard, { backgroundColor: activeCards.reference ? '#F0F8FF' : '#F8F9FA' }, !activeCards.reference && styles.compositionCardInactive]}>
-                <View style={styles.compositionHeader}>
-                  <TouchableOpacity 
-                    style={[styles.toggleSwitch, activeCards.reference && styles.toggleActive]}
-                    onPress={() => toggleCard('reference')}
-                  >
-                    <View style={[styles.toggleCircle, activeCards.reference && styles.toggleCircleActive]} />
-                    <View style={[styles.toggleDot, activeCards.reference && styles.toggleDotActive]} />
-                  </TouchableOpacity>
-                  <Text style={styles.compositionTitle}>参考</Text>
-                </View>
-                <View style={styles.compositionImageContainer}>
-                  <Image 
-                    source={images.icons.background} 
-                    style={styles.compositionImage}
-                    resizeMode="contain"
-                  />
-                </View>
-                <View style={styles.compositionActions}>
-                  <TouchableOpacity style={styles.compositionActionButton}>
-                    <Image source={images.icons.parameter} style={styles.compositionActionIcon} />
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.compositionActionButton}>
-                    <Image source={images.icons.delete} style={styles.compositionActionIcon} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </View>
-          </ScrollView>
-        
-        </View>
-
-        {/* 风格化 */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderWithIcon}>
-            <Text style={styles.sectionTitle}>风格化</Text>
-            <TouchableOpacity style={styles.sectionResetButton}>
-              <Image source={images.icons.reset2} style={styles.resetIcon} />
-            </TouchableOpacity>
-          </View>
-          
-          <View style={styles.styleControlsContainer}>
-            {/* 写实度 */}
-            <View style={styles.styleControlItem}>
-              <View style={styles.styleControlThumb}>
-                <Image source={images.icons.realism} style={styles.styleControlIcon} />
-              </View>
-              <View style={styles.styleControlContent}>
-                <View style={styles.styleControlHeader}>
-                  <View style={styles.styleControlLabelContainer}>
-                    <Text style={styles.styleControlLabel}>写实度</Text>
-                  </View>
-                  <Text style={styles.styleControlValue}>{styleValues.realism}</Text>
-                </View>
-                <Slider
-                  style={styles.styleSlider}
-                  minimumValue={0}
-                  maximumValue={10}
-                  value={styleValues.realism}
-                  onValueChange={(value) => handleSliderChange('realism', value)}
-                  minimumTrackTintColor="#7667FA"
-                  maximumTrackTintColor="#E5E7EB"
-                  thumbTintColor="#7667FA"
-                />
-              </View>
-            </View>
-
-            {/* 电影质感 */}
-            <View style={styles.styleControlItem}>
-              <View style={styles.styleControlThumb}>
-                <Image source={images.icons.cinematic} style={styles.styleControlIcon} />
-              </View>
-              <View style={styles.styleControlContent}>
-                <View style={styles.styleControlHeader}>
-                  <View style={styles.styleControlLabelContainer}>
-                    <Text style={styles.styleControlLabel}>电影质感</Text>
-                  </View>
-                  <Text style={styles.styleControlValue}>{styleValues.cinematic}</Text>
-                </View>
-                <Slider
-                  style={styles.styleSlider}
-                  minimumValue={0}
-                  maximumValue={10}
-                  value={styleValues.cinematic}
-                  onValueChange={(value) => handleSliderChange('cinematic', value)}
-                  minimumTrackTintColor="#7667FA"
-                  maximumTrackTintColor="#E5E7EB"
-                  thumbTintColor="#7667FA"
-                />
-              </View>
-            </View>
-
-            {/* 未来感 */}
-            <View style={styles.styleControlItem}>
-              <View style={styles.styleControlThumb}>
-                <Image source={images.icons.future} style={styles.styleControlIcon} />
-              </View>
-              <View style={styles.styleControlContent}>
-                <View style={styles.styleControlHeader}>
-                  <View style={styles.styleControlLabelContainer}>
-                    <Text style={styles.styleControlLabel}>未来感</Text>
-                  </View>
-                  <Text style={styles.styleControlValue}>{styleValues.futuristic}</Text>
-                </View>
-                <Slider
-                  style={styles.styleSlider}
-                  minimumValue={0}
-                  maximumValue={10}
-                  value={styleValues.futuristic}
-                  onValueChange={(value) => handleSliderChange('futuristic', value)}
-                  minimumTrackTintColor="#7667FA"
-                  maximumTrackTintColor="#E5E7EB"
-                  thumbTintColor="#7667FA"
-                />
-              </View>
-            </View>
-          </View>
-        </View>
-
-        {/* 文字配置 */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderWithIcon}>
-            <Text style={styles.sectionTitle}>文字配置</Text>
-            <TouchableOpacity style={styles.sectionResetButton}>
-              <Image source={images.icons.reset2} style={styles.resetIcon} />
-            </TouchableOpacity>
-          </View>
-          
-          {/* 文本输入框 */}
-          <View style={styles.textInputContainer}>
-            <TextInput
-              style={styles.textInput}
-              value={textConfig.text}
-              onChangeText={(text) => setTextConfig(prev => ({ ...prev, text }))}
-              placeholder="输入文字内容..."
-              multiline={true}
-              numberOfLines={3}
-            />
-          </View>
-
-          {/* 字体选项 */}
-          <View style={styles.textOptionsContainer}>
-            <View style={styles.textOptionRow}>
-              {textOptions.filter(opt => opt.category === 'font').map((option) => (
-                <TouchableOpacity
-                  key={option.id}
-                  style={[
-                    styles.textOptionButton, 
-                    textConfig.selectedOptions.includes(option.id) && styles.textOptionSelected
-                  ]}
-                  onPress={() => handleTextOptionToggle(option.id, option.category)}
-                >
-                  <View style={textConfig.selectedOptions.includes(option.id) ? styles.optionIconSelected : styles.optionIconEmpty} />
-                  <Text style={styles.textOptionText}>{option.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            {/* 位置选项 */}
-            <View style={styles.textOptionRow}>
-              {textOptions.filter(opt => opt.category === 'position').map((option) => (
-                <TouchableOpacity
-                  key={option.id}
-                  style={[
-                    styles.textOptionButton, 
-                    textConfig.selectedOptions.includes(option.id) && styles.textOptionSelected
-                  ]}
-                  onPress={() => handleTextOptionToggle(option.id, option.category)}
-                >
-                  <View style={textConfig.selectedOptions.includes(option.id) ? styles.optionIconSelected : styles.optionIconEmpty} />
-                  <Text style={styles.textOptionText}>{option.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            {/* 样式选项 */}
-            <View style={styles.textOptionRow}>
-              {textOptions.filter(opt => opt.category === 'style').map((option) => (
-                <TouchableOpacity
-                  key={option.id}
-                  style={[
-                    styles.textOptionButton, 
-                    textConfig.selectedOptions.includes(option.id) && styles.textOptionSelected
-                  ]}
-                  onPress={() => handleTextOptionToggle(option.id, option.category)}
-                >
-                  <View style={textConfig.selectedOptions.includes(option.id) ? styles.optionIconSelected : styles.optionIconEmpty} />
-                  <Text style={styles.textOptionText}>{option.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        </View>
-
-        {/* 尺寸 */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderWithIcon}>
-            <Text style={styles.sectionTitle}>尺寸</Text>
-            <TouchableOpacity style={styles.sectionResetButton}>
-              <Image source={images.icons.reset2} style={styles.resetIcon} />
-            </TouchableOpacity>
-          </View>
-          
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.ratioScrollView}>
-            <View style={styles.ratioContainer}>
-              {ratios.map((ratio) => (
-                <TouchableOpacity
-                  key={ratio.id}
-                  style={[
-                    styles.ratioCard,
-                    selectedRatio === ratio.id && styles.ratioCardSelected
-                  ]}
-                  onPress={() => setSelectedRatio(ratio.id)}
-                >
-                  {/* 比例图示 */}
-                  <View style={styles.ratioPreviewContainer}>
-                    <View
-                      style={[
-                        styles.ratioPreview,
-                        {
-                          width: ratio.width,
-                          height: ratio.height
-                        },
-                        selectedRatio === ratio.id && styles.ratioPreviewSelected
-                      ]}
-                    />
-                  </View>
-
-                  {/* 比例标签 */}
-                  <Text style={[
-                    styles.ratioLabel,
-                    selectedRatio === ratio.id && styles.ratioLabelSelected
-                  ]}>
-                    {ratio.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </ScrollView>
-        </View>
-
-        {/* 配色选择 */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderWithIcon}>
-            <Text style={styles.sectionTitle}>配色选择</Text>
-            <TouchableOpacity style={styles.sectionResetButton}>
-              <Image source={images.icons.reset2} style={styles.resetIcon} />
-            </TouchableOpacity>
-          </View>
-          
-          <View style={styles.colorSchemesGrid}>
-            {colorSchemes.map((scheme) => (
-              <TouchableOpacity
-                key={scheme.id}
-                style={styles.colorSchemeCard}
-                onPress={() => setSelectedColorScheme(scheme.id)}
-              >
-                {/* 右上角勾选标记 */}
-                <View style={styles.checkmarkContainer}>
-                  <View style={styles.checkmarkBox}>
-                    <View style={[
-                      styles.checkmarkBackground,
-                      { opacity: selectedColorScheme === scheme.id ? 1 : 0 }
-                    ]}>
-                      <Text style={styles.checkmark}>✓</Text>
-                    </View>
-                    <View style={[
-                      styles.checkmarkDefault,
-                      { opacity: selectedColorScheme === scheme.id ? 0 : 1 }
-                    ]} />
-                  </View>
-                </View>
-
-                {/* 标题 */}
-                <Text style={styles.colorSchemeTitle}>{scheme.name}</Text>
-
-                {/* 颜色块水平一行布局 */}
-                <View style={styles.colorRow}>
-                  {scheme.colors.map((color, colorIndex) => (
-                    <View
-                      key={colorIndex}
-                      style={[styles.colorBox, { backgroundColor: color }]}
-                    >
-                    </View>
-                  ))}
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-
-
-        {/* 底部间距 */}
-        <View style={styles.bottomPadding} />
-        </ScrollView>
-
-        {/* 底部生成按钮 */}
-        <View style={styles.bottomButtonContainer}>
-          <GradientButton onPress={handleGenerate} style={styles.generateButton}>
-            <Text style={styles.generateButtonText}>生成</Text>
+        <View style={[
+          styles.bottomBar,
+          useTabletLayout && styles.bottomBarTablet,
+        ]}>
+          <GradientButton
+            onPress={handleGenerate}
+            style={[
+              styles.generateButton,
+              useTabletLayout && styles.generateButtonTablet,
+            ]}
+            disabled={isSubmitting}
+          >
+            <Text
+              style={[
+                styles.generateButtonText,
+                isSubmitting && styles.generateButtonTextDisabled,
+                isTablet && styles.generateButtonTextTablet,
+              ]}
+            >
+              {isSubmitting ? '正在生成...' : '生成预览'}
+            </Text>
           </GradientButton>
         </View>
       </SafeAreaView>
+      
+      {/* 🔥 素材详情弹窗 */}
+      <Modal
+        visible={materialDetailVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={handleCloseMaterialDetail}
+      >
+        <TouchableOpacity 
+          style={styles.modalBackdrop}
+          activeOpacity={1}
+          onPress={handleCloseMaterialDetail}
+        >
+          <View style={styles.modalContainer} onStartShouldSetResponder={() => true}>
+            <View style={styles.modalContent}>
+              {/* 弹窗标题栏 */}
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>素材详情</Text>
+                <TouchableOpacity onPress={handleCloseMaterialDetail}>
+                  <Text style={styles.modalCloseButton}>✕</Text>
+                </TouchableOpacity>
+              </View>
+              
+              {/* MaterialCard 内容 */}
+              {selectedMaterial && (
+                <ScrollView showsVerticalScrollIndicator={false}>
+                  <MaterialCard
+                    material={selectedMaterial}
+                    onUpload={() => {
+                      // 查找 componentId（假设第一个 media-uploader）
+                      const componentId = findMediaUploaderComponentId();
+                      if (componentId) {
+                        handleUploadMaterial(selectedMaterial, componentId);
+                      }
+                    }}
+                    onGenerate={() => {
+                      const componentId = findMediaUploaderComponentId();
+                      if (componentId) {
+                        handleGenerateSingleMaterial(selectedMaterial, componentId);
+                      }
+                    }}
+                    onRemoveBackground={() => {
+                      const componentId = findMediaUploaderComponentId();
+                      if (componentId) {
+                        handleRemoveBackground(selectedMaterial, componentId);
+                      }
+                    }}
+                    onToggleEnabled={() => {
+                      const componentId = findMediaUploaderComponentId();
+                      if (componentId) {
+                        handleToggleMaterialEnabled(selectedMaterial, componentId);
+                      }
+                    }}
+                    isGenerating={generatingMaterialIds.has(selectedMaterial.id)}
+                  />
+                </ScrollView>
+              )}
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </GradientBackground>
   );
+  
+  // ============================================================================
+  // 辅助函数：查找 media-uploader 组件ID
+  // ============================================================================
+  function findMediaUploaderComponentId(): string | null {
+    for (const section of layoutConfig.sections) {
+      for (const component of section.components) {
+        if (component.type === 'media-uploader') {
+          return component.id;
+        }
+      }
+    }
+    return null;
+  }
+};
+
+const initializeState = (config: DynamicLayoutConfig): Record<string, any> => {
+  const initialState: Record<string, any> = {};
+  const { bindings } = usePreviewStore.getState();
+
+  config.sections.forEach(section => {
+    section.components.forEach(component => {
+      switch (component.type) {
+        case 'chip-group': {
+          const defaults = component.defaultValue ? [...component.defaultValue] : [];
+          initialState[component.id] = component.multiple ? defaults : defaults.slice(0, 1);
+          break;
+        }
+        case 'color-palette': {
+          initialState[component.id] =
+            component.defaultOptionId ?? component.options?.[0]?.id ?? null;
+          break;
+        }
+        case 'slider-group': {
+          const sliderDefaults = component.sliders.reduce<Record<string, number>>((acc, slider) => {
+            acc[slider.id] = slider.defaultValue ?? slider.min;
+            return acc;
+          }, {});
+          initialState[component.id] = sliderDefaults;
+          break;
+        }
+        case 'ratio-selector': {
+          initialState[component.id] =
+            component.defaultOptionId ?? component.options?.[0]?.id ?? null;
+          break;
+        }
+        case 'toggle-list': {
+          const toggles = component.options
+            .filter(option => option.defaultActive)
+            .map(option => option.id);
+          initialState[component.id] = toggles;
+          break;
+        }
+        case 'text-area': {
+          const bindingKey = component.id;
+          const binding = bindings[bindingKey];
+          if (binding) {
+            const override = binding.canvasValue ?? binding.lastSyncedValue;
+            if (typeof override === 'string') {
+              initialState[component.id] = override;
+              break;
+            }
+          }
+          initialState[component.id] = component.defaultValue ?? '';
+          break;
+        }
+        case 'media-uploader': {
+          const slotBindings = Object.values(bindings).filter(
+            binding => binding.componentId === component.id,
+          );
+
+          if (slotBindings.length > 0) {
+            const slotMap = new Map<string, MediaUploaderSlotState>();
+            slotBindings.forEach(binding => {
+              if (!binding.slotId) {
+                return;
+              }
+              const override = (binding.canvasValue ??
+                binding.lastSyncedValue) as MediaUploaderSlotState | undefined;
+              if (override) {
+                slotMap.set(binding.slotId, {
+                  ...override,
+                  id: override.id ?? binding.slotId,
+                  label: override.label ?? binding.label ?? binding.slotId,
+                });
+              }
+            });
+
+            const orderedSlots: MediaUploaderSlotState[] = [];
+            component.slots?.forEach(slot => {
+              const override = slotMap.get(slot.id);
+              if (override) {
+                orderedSlots.push(override);
+              } else {
+                orderedSlots.push({
+                  id: slot.id,
+                  label: slot.label,
+                  enabled: slot.defaultEnabled ?? true,
+                  uri: slot.defaultUri ?? null,
+                  custom: false,
+                  metadata: slot.metadata ?? {},  // 🔥 保留 metadata
+                });
+              }
+              slotMap.delete(slot.id);
+            });
+
+            if (slotMap.size > 0) {
+              slotMap.forEach(remaining => {
+                orderedSlots.push({
+                  id: remaining.id,
+                  label: remaining.label,
+                  enabled: remaining.enabled ?? true,
+                  uri: remaining.uri ?? null,
+                  custom: remaining.custom ?? true,
+                });
+              });
+            }
+
+            initialState[component.id] = orderedSlots;
+          } else {
+            const slots =
+              component.slots?.map(slot => ({
+                id: slot.id,
+                label: slot.label,
+                enabled: slot.defaultEnabled ?? true,
+                uri: slot.defaultUri ?? null,
+                custom: false,
+                metadata: slot.metadata ?? {},  // 🔥 保留 metadata（包含 prompt 等信息）
+              })) ?? [];
+            initialState[component.id] = slots;
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    });
+  });
+
+  return initialState;
 };
 
 const styles = StyleSheet.create({
@@ -535,6 +1169,10 @@ const styles = StyleSheet.create({
     height: 24,
     tintColor: '#000',
   },
+  navTitleWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   navTitle: {
     fontSize: 16,
     fontWeight: '500',
@@ -549,489 +1187,182 @@ const styles = StyleSheet.create({
   scrollView: {
     flex: 1,
   },
-  section: {
-    marginHorizontal: 16,
-    marginBottom: 12,
-    backgroundColor: '#fff',
-    borderRadius: 8,
-    padding: 8
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 24,
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#000',
+  summaryCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 3,
   },
-  sectionHeaderWithIcon: {
+  summaryHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
-  },
-  sectionResetButton: {
-    width: 24,
-    height: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  resetButton: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 24,
-    height: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 1,
-  },
-  resetIcon: {
-    width: 20,
-    height: 20,
-  },
-  referenceImageContainer: {
-    marginTop:8,
-    height: 120,
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-    borderStyle: 'solid',
-    position: 'relative',
-  },
-  uploadButton: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-  },
-  uploadIcon: {
-    width: 32,
-    height: 32,
-    tintColor: '#7667fa',
     marginBottom: 8,
   },
-  uploadText: {
-    fontSize: 16,
-    color: '#7667fa',
+  summaryTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#1F1F1F',
+  },
+  summaryAction: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  summaryActionText: {
+    fontSize: 12,
+    color: '#5A4DD8',
     fontWeight: '500',
   },
-  colorSchemesGrid: {
+  summaryDescription: {
+    fontSize: 13,
+    color: '#5B5B5B',
+    lineHeight: 20,
+    marginBottom: 12,
+  },
+  selectedOptionsSection: {
+    marginBottom: 12,
+  },
+  selectedOptionBlock: {
+    marginBottom: 12,
+  },
+  selectedOptionTitle: {
+    fontSize: 13,
+    color: '#3F3F3F',
+    marginBottom: 6,
+    fontWeight: '500',
+  },
+  selectedOptionTags: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 12,
+    marginHorizontal: -4,
   },
-  colorSchemeCard: {
-    width: '48%',
-    backgroundColor: '#fff',
+  selectedOptionTag: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#F1EEFF',
+    marginHorizontal: 4,
+    marginBottom: 8,
+  },
+  selectedOptionTagText: {
+    fontSize: 12,
+    color: '#5746D6',
+    fontWeight: '500',
+  },
+  promptContainer: {
+    marginTop: 12,
+    backgroundColor: '#F7F5FF',
     borderRadius: 12,
     padding: 12,
-    borderWidth: 1,
-    borderColor: '#f0f0f0',
-    position: 'relative',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
-    marginBottom: 8,
   },
-  checkmarkContainer: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    zIndex: 1,
-  },
-  checkmarkBox: {
-    width: 20,
-    height: 20,
-    borderRadius: 4,
-    position: 'relative',
-  },
-  checkmarkBackground: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: '#7667fa',
-    borderRadius: 4,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  checkmarkDefault: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: '#e0e0e0',
-    borderRadius: 4,
-  },
-  checkmark: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  editIconContainer: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  editIconInColor: {
-    width: 16,
-    height: 16,
-    tintColor: '#fff',
-  },
-  colorSchemeTitle: {
-    fontSize: 14,
-    color: '#333',
+  promptLabel: {
+    fontSize: 12,
+    color: '#5A4DD8',
+    marginBottom: 6,
     fontWeight: '500',
-    marginBottom: 8,
   },
-  colorRow: {
-    flexDirection: 'row',
-    gap: 4,
+  promptContent: {
+    fontSize: 13,
+    color: '#3A3A3A',
+    lineHeight: 20,
   },
-  colorBox: {
-    flex: 1,
-    aspectRatio: 1,
-    borderRadius: 8,
-    position: 'relative',
-    overflow: 'hidden',
+  chatHistoryContainer: {
+    marginTop: 12,
   },
-  bottomPadding: {
-    height: 100,
+  chatHistoryBox: {
+    marginTop: 8,
+    backgroundColor: '#F8F8FA',
+    borderRadius: 12,
+    padding: 12,
   },
-  bottomButtonContainer: {
+  chatHistoryText: {
+    fontSize: 12,
+    color: '#4C4C4C',
+    lineHeight: 18,
+  },
+  bottomBar: {
     paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 34,
+    paddingBottom: 28,
+    paddingTop: 12,
   },
-  generateButton: {
-    // GradientButton 组件样式由组件内部处理
-  },
+  generateButton: {},
   generateButtonText: {
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
   },
-  compositionScrollView: {
-    paddingBottom: 5,
+  generateButtonTextDisabled: {
+    color: '#E0E0E0',
   },
-  compositionContainer: {
-    flexDirection: 'row',
-    paddingHorizontal: 4,
-    gap: 16,
-  },
-  compositionCard: {
-    width: 140,
-    borderRadius: 16,
-    padding: 12,
-    paddingBottom: 45,
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  compositionCardInactive: {
-    opacity: 0.6,
-  },
-  compositionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  toggleSwitch: {
-    width: 48,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#D1D5DB',
-    marginRight: 8,
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  toggleActive: {
-    backgroundColor: '#7667FA',
-  },
-  toggleCircle: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: '#fff',
-    position: 'absolute',
-    left: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 1,
-    elevation: 1,
-  },
-  toggleCircleActive: {
-    left: 28,
-  },
-  toggleDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#9CA3AF',
-    position: 'absolute',
-    left: 6,
-  },
-  toggleDotActive: {
-    backgroundColor: '#7667FA',
-    left: 30,
-  },
-  compositionTitle: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#1F2937',
-  },
-  compositionImageContainer: {
-    height: 140,
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  compositionImage: {
-    width: '100%',
-    height: '100%',
-  },
-  compositionActions: {
-    position: 'absolute',
-    right: 8,
-    bottom: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  compositionActionButton: {
-    width: 28,
-    height: 28,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginLeft: -4,
-  },
-  compositionActionIcon: {
-    width: 28,
-    height: 28,
-    tintColor: '#7667FA',
-  },
-  statusContainer: {
-    marginTop: 16,
-    padding: 16,
-    backgroundColor: '#fff',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  statusLabel: {
-    fontSize: 14,
-    color: '#6B7280',
-    marginBottom: 8,
-  },
-  statusItems: {
-    flexDirection: 'row',
-    gap: 24,
-  },
-  statusItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  statusIndicator: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
-  statusText: {
-    fontSize: 14,
-    color: '#374151',
-  },
-  styleControlsContainer: {
-    gap: 16,
-  },
-  styleControlItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#D4D4D4',
-    borderRadius: 12,
-    backgroundColor: '#fff',
-  },
-  styleControlThumb: {
-    width: 40,
-    height: 40,
-    borderRadius: 8,
-    backgroundColor: '#DBEAFE',
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-  },
-  styleControlIcon: {
-    width: 48,
-    height: 48,
-  },
-  styleControlContent: {
+  // 🔥 素材详情弹窗样式
+  modalBackdrop: {
     flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'flex-end',
   },
-  styleControlHeader: {
+  modalContainer: {
+    backgroundColor: 'transparent',
+  },
+  modalContent: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingTop: 8,
+    paddingBottom: 32,
+    paddingHorizontal: 20,
+    maxHeight: '85%',
+  },
+  modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+    marginBottom: 16,
   },
-  styleControlLabelContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  styleControlLabel: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#374151',
-  },
-  styleControlArrow: {
-    width: 16,
-    height: 16,
-    tintColor: '#9CA3AF',
-  },
-  styleControlValue: {
-    fontSize: 14,
+  modalTitle: {
+    fontSize: 18,
     fontWeight: '600',
     color: '#1F2937',
   },
-  styleSlider: {
-    width: '100%',
-    height: 20,
+  modalCloseButton: {
+    fontSize: 28,
+    color: '#9CA3AF',
+    fontWeight: '300',
   },
-  textInputContainer: {
-    marginBottom: 16,
+  // 🔥 平板专用样式
+  navigationBarTablet: {
+    paddingHorizontal: 24,
+    paddingVertical: 16,
   },
-  textInput: {
-    height: 80,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#D4D4D4',
-    borderRadius: 8,
-    backgroundColor: '#fff',
-    fontSize: 14,
-    color: '#000',
-    textAlignVertical: 'top',
+  iconTablet: {
+    width: 28,
+    height: 28,
   },
-  textOptionsContainer: {
-    gap: 4,
+  navTitleTablet: {
+    fontSize: 19,
   },
-  textOptionRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+  scrollContentTablet: {
+    paddingHorizontal: 20,
   },
-  textOptionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#E0E0E0',
-    height: 36,
-    marginBottom: 2,
+  bottomBarTablet: {
+    paddingHorizontal: 24,
   },
-  textOptionSelected: {
-    backgroundColor: '#F0ECFF',
-    borderColor: '#7667FA',
+  generateButtonTablet: {
+    paddingVertical: 16,
   },
-  textOptionText: {
-    fontSize: 14,
-    color: '#000',
-    marginLeft: 8,
-  },
-  optionIconSelected: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: 'transparent',
-    borderWidth: 4,
-    borderColor: '#7667FA',
-  },
-  optionIconEmpty: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: '#E0E0E0',
-  },
-  ratioScrollView: {
-    paddingBottom: 8,
-  },
-  ratioContainer: {
-    flexDirection: 'row',
-    paddingHorizontal: 4,
-    gap: 12,
-  },
-  ratioCard: {
-    width: 100,
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: '#fff',
-    borderWidth: 2,
-    borderColor: '#E5E7EB',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  ratioCardSelected: {
-    backgroundColor: '#F0F8FF',
-    borderColor: '#7667FA',
-  },
-  ratioPreviewContainer: {
-    height: 60,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  ratioPreview: {
-    borderWidth: 2,
-    borderColor: '#9CA3AF',
-    borderRadius: 8,
-  },
-  ratioPreviewSelected: {
-    borderColor: '#7667FA',
-  },
-  ratioLabel: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#374151',
-    textAlign: 'center',
-  },
-  ratioLabelSelected: {
-    color: '#7667FA',
+  generateButtonTextTablet: {
+    fontSize: 18,
   },
 });
 

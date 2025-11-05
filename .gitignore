@@ -94,3 +94,4 @@ flipper-server-log.txt
 
 # TypeScript
 *.tsbuildinfo
+InkCanvas/
