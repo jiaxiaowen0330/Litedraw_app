@@ -1,217 +1,246 @@
-/**
- * 离线预览页面
- * 显示最终合成图片 + 图层预览列表（只读）
- * 样式参考 PreviewScreen
- */
-
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useState, useMemo } from 'react';
 import {
   View,
   Text,
-  Image,
+  TouchableOpacity,
   StyleSheet,
   SafeAreaView,
   StatusBar,
-  TouchableOpacity,
-  ScrollView,
-  Dimensions,
+  Image,
+  Alert,
 } from 'react-native';
 import GradientBackground from '../components/GradientBackground';
 import { images } from '../assets/images';
-import PlaybackService from '../services/PlaybackService';
-import { resolvePresetUri } from '../utils/presetUriResolver';
+import PreviewCanvas from '../components/preview/PreviewCanvas';
+import LayerDrawer from '../components/preview/LayerDrawer';
+import BottomToolbar from '../components/preview/BottomToolbar';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import TabletSideToolbar from '../components/preview/TabletSideToolbar';
 import { useAppConfig } from '../context/AppConfigContext';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+// 🔥 硬编码图层数据（从预设案例中获取）
+const HARDCODED_LAYERS = [
+  {
+    id: 'tent-layer',
+    type: 'image' as const,
+    name: '黄色帐篷',
+    uri: Image.resolveAssetSource(images.presets.campingTent).uri,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    zIndex: 1,
+    transform: { x: 0, y: 80, scale: 1.8 },
+    metadata: {
+      source: 'preset',
+      hasTransparentBg: true,
+    },
+  },
+  {
+    id: 'hiker-layer',
+    type: 'image' as const,
+    name: '背包客背影',
+    uri: Image.resolveAssetSource(images.presets.hikerBackpack).uri,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    zIndex: 2,
+    transform: { x: 20, y:80, scale: 1 },
+    metadata: {
+      source: 'preset',
+      hasTransparentBg: true,
+    },
+  },
+  {
+    id: 'text-overlay',
+    type: 'image' as const,
+    name: '标题文字',
+    uri: Image.resolveAssetSource(images.presets.campingText).uri,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    zIndex: 3,
+    transform: { x: -40, y: -150, scale: 1 },
+    metadata: {
+      source: 'preset',
+      hasTransparentBg: true,
+    },
+  },
+];
 
-interface OfflinePreviewScreenProps {
-  navigation: any;
-  route: any;
-}
+const HARDCODED_BACKGROUND = {
+  mode: 'image' as const,
+  imageUri: Image.resolveAssetSource(images.presets.campingBackground).uri,
+  opacity: 1,
+  color: '#FFFFFF',
+  blurRadius: 0,
+  fitMode: 'cover' as const,
+};
 
-interface LayerData {
-  layerId: string;
-  layerName: string;
-  layerType: string;
-  uri: string;
-  enabled: boolean;
-  source?: string;
-  hasTransparentBg?: boolean;
-}
-
-const OfflinePreviewScreen: React.FC<OfflinePreviewScreenProps> = ({
-  navigation,
-  route,
-}) => {
-  const { offlineMode, setOfflineMode } = useAppConfig();
-  const { layers = [], background } = route.params || {};
+const OfflinePreviewScreen = ({ navigation, route }: any) => {
+  // 检测平板横屏模式
+  const { useTabletLayout, isTablet } = useResponsiveLayout();
   
-  const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
+  // 离线模式
+  const { setOfflineMode } = useAppConfig();
 
-  useEffect(() => {
-    loadPreviewImage();
+  // 本地状态
+  const [layers] = useState(HARDCODED_LAYERS);
+  const [background] = useState(HARDCODED_BACKGROUND);
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [layerDrawerVisible, setLayerDrawerVisible] = useState(false);
+
+  const aspectRatio = 3 / 4; // 默认纵向
+
+  const handleSelectLayer = useCallback((layerId: string) => {
+    setSelectedLayerId(layerId);
   }, []);
 
-  const loadPreviewImage = async () => {
-    try {
-      // 从 PlaybackService 获取预览数据
-      if (PlaybackService.hasActiveSession()) {
-        const previewData = PlaybackService.getPreviewData();
-        
-        if (previewData && previewData.background) {
-          // 解析背景图 URI
-          const bgUri = resolvePresetUri(previewData.background.imageUri || 'camping-background');
-          setPreviewImageUri(bgUri);
-          console.log('🎬 [OFFLINE PREVIEW] Loaded preview image:', bgUri);
-          return;
-        }
-      }
+  const handleToggleLayers = useCallback(() => {
+    setLayerDrawerVisible(prev => !prev);
+  }, []);
 
-      // 备用：使用第一个图层或默认背景
-      if (layers.length > 0 && layers[0].uri) {
-        const uri = resolvePresetUri(layers[0].uri);
-        setPreviewImageUri(uri);
-      } else {
-        // 默认使用露营背景图
-        const defaultUri = resolvePresetUri('camping-background');
-        setPreviewImageUri(defaultUri);
-      }
-    } catch (error) {
-      console.error('❌ Failed to load offline preview:', error);
-      // 使用默认图片
-      const defaultUri = resolvePresetUri('camping-background');
-      setPreviewImageUri(defaultUri);
-    }
-  };
+  const handleGoBack = useCallback(() => {
+    Alert.alert(
+      '确认返回',
+      '是否返回到编辑页面？',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '确定',
+          onPress: () => navigation.goBack(),
+        },
+      ],
+    );
+  }, [navigation]);
 
-  const handleGoBack = () => {
-    if (navigation.canGoBack()) {
-      navigation.goBack();
-    } else {
-      navigation.navigate('ChatScreen');
-    }
-  };
+  const handleRestart = useCallback(() => {
+    Alert.alert(
+      '重新开始',
+      '是否退出离线模式并返回聊天页面？',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '确定',
+          onPress: () => {
+            setOfflineMode(false);
+            navigation.navigate('ChatScreen');
+          },
+        },
+      ],
+    );
+  }, [navigation, setOfflineMode]);
 
-  const handleExitOffline = () => {
-    console.log('🎬 [OFFLINE] Exiting offline mode');
-    PlaybackService.clearSession();
-    setOfflineMode(false);
-    navigation.navigate('ChatScreen');
-  };
+  const handleExport = useCallback(() => {
+    Alert.alert('提示', '离线模式下无法导出图片。');
+  }, []);
 
-  const handleReturnToEdit = () => {
-    navigation.goBack();
-  };
-
-  const handleRestart = () => {
-    console.log('🎬 [OFFLINE] Restarting session');
-    PlaybackService.clearSession();
-    setOfflineMode(false);
-    navigation.navigate('ChatScreen');
-  };
-
-  // 解析图层 URI
-  const resolvedLayers = useMemo(() => {
-    return layers.map((layer: LayerData) => ({
-      ...layer,
-      resolvedUri: resolvePresetUri(layer.uri),
-    }));
-  }, [layers]);
+  const handleNoOp = useCallback(() => {
+    Alert.alert('提示', '离线模式下无法修改内容。');
+  }, []);
 
   return (
-    <View style={styles.container}>
-      <StatusBar barStyle="dark-content" />
-      <GradientBackground />
-      
+    <GradientBackground style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
-        {/* 导航栏 */}
-        <View style={styles.navigationBar}>
+        <StatusBar barStyle="dark-content" backgroundColor="#F1F0FF" />
+
+        <View style={[
+          styles.navigationBar,
+          useTabletLayout && styles.navigationBarTablet,
+        ]}>
           <TouchableOpacity onPress={handleGoBack}>
-            <Image source={images.icons.back} style={styles.backIcon} />
+            <Image source={images.icons.back} style={[
+              styles.backIcon,
+              isTablet && styles.iconTablet,
+            ]} />
           </TouchableOpacity>
-          <Text style={styles.navTitle}>预览与微调</Text>
+          
+          <Text style={[
+            styles.navTitle,
+            isTablet && styles.navTitleTablet,
+          ]}>预览与微调</Text>
+          
           <View style={styles.offlineBadge}>
             <Text style={styles.offlineBadgeText}>离线</Text>
           </View>
         </View>
 
-        {/* 主内容区 */}
-        <View style={styles.body}>
-        {/* 预览图区域 */}
-        <View style={styles.previewContainer}>
-          {previewImageUri ? (
-            <Image
-              source={{ uri: previewImageUri }}
-              style={styles.previewImage}
-              resizeMode="contain"
+        <View style={[
+          styles.body,
+          useTabletLayout && styles.bodyTablet,
+        ]}>
+          {/* 平板横屏：显示侧边工具栏 */}
+          {useTabletLayout && (
+            <TabletSideToolbar
+              onToggleLayers={handleToggleLayers}
+              onTogglePrompts={handleNoOp}
+              onToggleBackground={handleNoOp}
+              onExport={handleExport}
+              position="left"
             />
-          ) : (
-            <View style={styles.placeholderContainer}>
-              <Text style={styles.placeholderText}>加载中...</Text>
+          )}
+
+          <View style={[
+            styles.canvasContainer,
+            useTabletLayout && styles.canvasContainerTablet,
+          ]}>
+            <PreviewCanvas
+              layers={layers}
+              background={background}
+              selectedLayerId={selectedLayerId}
+              aspectRatio={aspectRatio}
+              performanceMode="full"
+              onSelectLayer={handleSelectLayer}
+              onUpdateTransform={() => {}} // 禁用拖动
+              onRequestEditText={handleNoOp}
+            />
+          </View>
+
+          {/* 平板横屏：底部按钮 */}
+          {useTabletLayout ? (
+            <View style={styles.tabletBottomBar}>
+              <TouchableOpacity
+                onPress={handleGoBack}
+                style={styles.tabletActionButton}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.tabletActionButtonText}>返回编辑</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleRestart}
+                style={[styles.tabletActionButton, styles.tabletRestartButton]}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.tabletActionButtonText}>重新开始</Text>
+              </TouchableOpacity>
             </View>
+          ) : (
+            <BottomToolbar
+              onRegenerate={handleGoBack}
+              onExport={handleExport}
+              onToggleLayers={handleToggleLayers}
+              onTogglePrompts={handleNoOp}
+              onToggleBackground={handleNoOp}
+              hasUnsyncedChanges={false}
+            />
           )}
         </View>
-
-        {/* 图层列表区域 */}
-        <View style={styles.layersSection}>
-          <View style={styles.layersSectionHeader}>
-            <Text style={styles.sectionTitle}>图层预览</Text>
-            <Text style={styles.sectionSubtitle}>共 {resolvedLayers.length} 个图层</Text>
-          </View>
-          
-          <ScrollView 
-            horizontal 
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.layersScrollContent}
-          >
-            {resolvedLayers.map((layer: any, index: number) => (
-              <View key={layer.layerId || `layer-${index}`} style={styles.layerCard}>
-                <View style={styles.layerThumbnailContainer}>
-                  <Image
-                    source={{ uri: layer.resolvedUri }}
-                    style={styles.layerThumbnail}
-                    resizeMode="cover"
-                  />
-                  {layer.hasTransparentBg && (
-                    <View style={styles.transparentBadge}>
-                      <Text style={styles.transparentBadgeText}>PNG</Text>
-                    </View>
-                  )}
-                </View>
-                <Text style={styles.layerName} numberOfLines={1}>
-                  {layer.layerName}
-                </Text>
-                <View style={styles.layerTypeBadge}>
-                  <Text style={styles.layerTypeText}>{layer.layerType}</Text>
-                </View>
-              </View>
-            ))}
-          </ScrollView>
-        </View>
-
-        {/* 操作按钮区域 */}
-        <View style={styles.buttonContainer}>
-          <TouchableOpacity
-            style={styles.secondaryButton}
-            onPress={handleReturnToEdit}
-          >
-            <Text style={styles.secondaryButtonText}>返回编辑</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.primaryButton}
-            onPress={handleRestart}
-          >
-            <Text style={styles.primaryButtonText}>重新开始</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
       </SafeAreaView>
-    </View>
+
+      {/* 图层抽屉（只读） */}
+      <LayerDrawer
+        visible={layerDrawerVisible}
+        layers={layers}
+        onClose={() => setLayerDrawerVisible(false)}
+        onSelect={handleSelectLayer}
+        onToggleVisibility={handleNoOp}
+        onToggleLock={handleNoOp}
+        onDelete={handleNoOp}
+        onReplace={handleNoOp}
+      />
+    </GradientBackground>
   );
 };
 
-// 样式（参考 PreviewScreen）
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -238,163 +267,76 @@ const styles = StyleSheet.create({
     color: '#141414',
   },
   offlineBadge: {
-    backgroundColor: '#7667FA',
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: '#FFE6E6',
+    borderWidth: 1,
+    borderColor: '#FF6B6B',
   },
   offlineBadgeText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '600',
-    color: '#FFFFFF',
+    color: '#D63031',
   },
   body: {
     flex: 1,
     justifyContent: 'space-between',
   },
-  previewContainer: {
+  canvasContainer: {
     flex: 1,
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    alignItems: 'center',
+  },
+  // 🔥 平板专用样式
+  navigationBarTablet: {
+    paddingHorizontal: 24,
     paddingVertical: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
-  previewImage: {
-    width: Math.min(SCREEN_WIDTH - 32, 400),
-    height: Math.min((SCREEN_WIDTH - 32) * 1.33, 533), // 3:4 比例
-    borderRadius: 16,
-    backgroundColor: '#F5F5F5',
+  iconTablet: {
+    width: 28,
+    height: 28,
   },
-  placeholderContainer: {
-    width: Math.min(SCREEN_WIDTH - 32, 400),
-    height: Math.min((SCREEN_WIDTH - 32) * 1.33, 533),
-    borderRadius: 16,
-    backgroundColor: '#F5F5F5',
-    justifyContent: 'center',
-    alignItems: 'center',
+  navTitleTablet: {
+    fontSize: 19,
   },
-  placeholderText: {
-    fontSize: 14,
-    color: '#9CA3AF',
-  },
-  layersSection: {
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 5,
-    maxHeight: 220,
-  },
-  layersSectionHeader: {
+  bodyTablet: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#1F2937',
+  canvasContainerTablet: {
+    flex: 1,
+    paddingHorizontal: 20,
   },
-  sectionSubtitle: {
-    fontSize: 13,
-    color: '#6B7280',
-  },
-  layersScrollContent: {
-    paddingRight: 16,
-  },
-  layerCard: {
-    width: 100,
-    marginRight: 12,
-  },
-  layerThumbnailContainer: {
-    position: 'relative',
-    width: 100,
-    height: 100,
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: '#F3F4F6',
-    marginBottom: 8,
-  },
-  layerThumbnail: {
-    width: '100%',
-    height: '100%',
-  },
-  transparentBadge: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  transparentBadgeText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#FFFFFF',
-  },
-  layerName: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#1F2937',
-    marginBottom: 4,
-  },
-  layerTypeBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#EEF2FF',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  layerTypeText: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: '#6366F1',
-  },
-  buttonContainer: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
+  tabletBottomBar: {
+    paddingHorizontal: 24,
+    paddingBottom: 28,
     paddingTop: 12,
+    flexDirection: 'row',
     gap: 12,
-    backgroundColor: '#FFFFFF',
   },
-  secondaryButton: {
-    flex: 1,
-    backgroundColor: '#F3F4F6',
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryButtonText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#374151',
-  },
-  primaryButton: {
+  tabletActionButton: {
     flex: 1,
     backgroundColor: '#7667FA',
-    borderRadius: 14,
-    paddingVertical: 14,
+    borderRadius: 16,
+    paddingVertical: 16,
+    paddingHorizontal: 24,
     alignItems: 'center',
-    justifyContent: 'center',
     shadowColor: '#7667FA',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 4,
   },
-  primaryButtonText: {
-    fontSize: 15,
-    fontWeight: '600',
+  tabletRestartButton: {
+    backgroundColor: '#FF6B6B',
+    shadowColor: '#FF6B6B',
+  },
+  tabletActionButtonText: {
     color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '600',
   },
 });
 

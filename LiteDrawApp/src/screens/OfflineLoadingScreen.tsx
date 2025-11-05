@@ -110,11 +110,11 @@ const OfflineLoadingScreen: React.FC<OfflineLoadingScreenProps> = ({
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" />
-      <GradientBackground />
+    <GradientBackground style={styles.container}>
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar barStyle="dark-content" />
 
-      <View style={styles.content}>
+        <View style={styles.content}>
         <Animated.View
           style={[
             styles.loadingContainer,
@@ -130,7 +130,7 @@ const OfflineLoadingScreen: React.FC<OfflineLoadingScreenProps> = ({
           </View>
 
           {/* 标题 */}
-          <Text style={styles.loadingTitle}>加载预设数据中...</Text>
+          <Text style={styles.loadingTitle}>加载中...</Text>
           <Text style={styles.loadingSubtitle}>即将为您呈现精彩内容</Text>
 
           {/* 进度条 */}
@@ -161,13 +161,17 @@ const OfflineLoadingScreen: React.FC<OfflineLoadingScreenProps> = ({
           <View style={styles.decorativeCircle3} />
         </View>
       </View>
-    </SafeAreaView>
+      </SafeAreaView>
+    </GradientBackground>
   );
 };
 
 // 样式（参考 LoadingScreen）
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
+  },
+  safeArea: {
     flex: 1,
   },
   content: {
